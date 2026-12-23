@@ -1,0 +1,37 @@
+[package]
+name = "skill-island"
+version = "1.0.0"
+description = "Desktop Dynamic Island for inspecting local AI Agent skills and their GitHub documentation"
+authors = ["Skill Island"]
+edition = "2021"
+rust-version = "1.88"
+
+[lib]
+name = "skill_island_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "process"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "system-proxy", "cookies"] }
+regex = "1"
+dirs = "6"
+base64 = "0.22"
+urlencoding = "2"
+arboard = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = ["Win32_System_Com", "Win32_UI_Shell"] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

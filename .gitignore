@@ -1,0 +1,45 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+src-tauri/target/
+release/
+work/
+
+# Compiled binaries, installers, archives & recordings
+*.exe
+*.msi
+*.msix
+*.zip
+*.7z
+*.mp4
+*.mov
+*.avi
+*.mkv
+
+# Code signing certificates, private keys & local secrets
+*.pfx
+*.p12
+*.pvk
+*.spc
+*.key
+*.pem
+*.cer
+*.crt
+*.jks
+*.keystore
+signing.json
+.env
+.env.*
+*.secret
+*.secrets
+secrets.json
+credentials.json
+*password*
+*.pwd
+*.kdbx
+
+# Logs & OS junk
+*.log
+.DS_Store
+Thumbs.db
+

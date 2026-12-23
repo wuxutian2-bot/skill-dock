@@ -1,0 +1,686 @@
+use crate::models::{AgentStat, ScanReport, SkillEntry, SkillInstall, StoreData};
+use crate::store::now_epoch_secs;
+use crate::translate::{needs_zh_translation, text_fingerprint};
+use regex::Regex;
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+#[derive(Debug, Clone)]
+pub struct ScanRoot {
+    pub agent: String,
+    pub agent_key: String,
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Deserialize)]
+struct MetaJson {
+    slug: Option<String>,
+    version: Option<String>,
+    repo: Option<String>,
+    repository: Option<serde_json::Value>,
+    homepage: Option<String>,
+    url: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedSkillMd {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub body: String,
+}
+
+pub fn discover_scan_roots(custom_dirs: &[String]) -> Vec<ScanRoot> {
+    let mut roots: Vec<ScanRoot> = Vec::new();
+    let mut seen_paths: BTreeSet<String> = BTreeSet::new();
+
+    let mut push_root = |agent: &str, agent_key: &str, path: PathBuf| {
+        if !path.is_dir() {
+            return;
+        }
+        let norm = normalize_path_key(&path);
+        if seen_paths.insert(norm) {
+            roots.push(ScanRoot {
+                agent: agent.to_string(),
+                agent_key: agent_key.to_string(),
+                path,
+            });
+        }
+    };
+
+    if let Some(home) = dirs::home_dir() {
+        let known: &[(&str, &str, &[&str])] = &[
+            ("Agents", "agents", &[".agents", "skills"]),
+            ("Claude", "claude", &[".claude", "skills"]),
+            ("Codex", "codex", &[".codex", "skills"]),
+            ("Antigravity", "antigravity", &[".gemini", "antigravity", "skills"]),
+            (
+                "Antigravity 内置",
+                "antigravity-builtin",
+                &[".gemini", "antigravity", "builtin", "skills"],
+            ),
+            ("Qoder", "qoder", &[".qoder", "skills"]),
+            ("CC-Switch", "cc-switch", &[".cc-switch", "skills"]),
+            ("Cursor", "cursor", &[".cursor", "skills"]),
+            ("OpenClaw", "openclaw", &[".openclaw", "skills"]),
+            ("OpenCode", "opencode", &[".opencode", "skills"]),
+            ("Trae", "trae", &[".trae", "skills"]),
+            ("Windsurf", "windsurf", &[".windsurf", "skills"]),
+            ("Croli", "croli", &[".croli", "skills"]),
+            ("DSH", "dsh", &[".dsh", "skills"]),
+            ("Grok", "grok", &[".grok", "skills"]),
+            ("WorkBuddy", "workbuddy", &[".workbuddy-ai", "skills"]),
+        ];
+
+        for (agent, key, parts) in known {
+            let mut p = home.clone();
+            for part in *parts {
+                p.push(part);
+            }
+            push_root(agent, key, p);
+        }
+
+        // Antigravity plugins: ~/.gemini/config/plugins/<plugin>/skills
+        let plugins_dir = home.join(".gemini").join("config").join("plugins");
+        if let Ok(entries) = fs::read_dir(&plugins_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path().join("skills");
+                if p.is_dir() {
+                    let plugin_name = entry.file_name().to_string_lossy().to_string();
+                    let label = format!("Antigravity 插件 ({plugin_name})");
+                    push_root(&label, "antigravity-plugin", p);
+                }
+            }
+        }
+
+        // Catch-all for any other hidden dot-directory directly under %USERPROFILE% with a `skills` subfolder
+        if let Ok(entries) = fs::read_dir(&home) {
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_string();
+                if fname.starts_with('.') && entry.path().is_dir() {
+                    let sk = entry.path().join("skills");
+                    if sk.is_dir() {
+                        let clean = fname.trim_start_matches('.').to_string();
+                        let title = capitalize_agent(&clean);
+                        push_root(&title, &clean.to_lowercase(), sk);
+                    }
+                }
+            }
+        }
+    }
+
+    // User custom directories
+    for raw in custom_dirs {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let p = PathBuf::from(trimmed);
+        push_root("自定义目录", "custom", p);
+    }
+
+    roots
+}
+
+fn capitalize_agent(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+        None => "Custom".to_string(),
+    }
+}
+
+fn normalize_path_key(p: &Path) -> String {
+    p.to_string_lossy().replace('/', "\\").to_lowercase()
+}
+
+pub fn scan_all_skills(store: &StoreData) -> ScanReport {
+    let roots = discover_scan_roots(&store.settings.custom_dirs);
+    scan_roots(store, &roots)
+}
+
+pub(crate) fn scan_roots(store: &StoreData, roots: &[ScanRoot]) -> ScanReport {
+    let scanned_roots: Vec<String> = roots
+        .iter()
+        .map(|r| r.path.to_string_lossy().to_string())
+        .collect();
+
+    struct RawSkill {
+        canonical_id: String,
+        slug: String,
+        name: String,
+        description: String,
+        version: Option<String>,
+        install: SkillInstall,
+        markdown: String,
+        github_repos: Vec<String>,
+    }
+
+    let mut raw_skills: Vec<RawSkill> = Vec::new();
+    let mut agent_roots_map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut agent_count_map: BTreeMap<String, usize> = BTreeMap::new();
+
+    for root in roots {
+        let skill_dirs = collect_skill_dirs(&root.path, 0, 2);
+        for dir in skill_dirs {
+            let skill_md = dir.join("SKILL.md");
+            if !skill_md.is_file() {
+                continue;
+            }
+            let content = match fs::read_to_string(&skill_md) {
+                Ok(c) => c,
+                Err(_) => continue,
+            };
+            let parsed = parse_skill_md(&content);
+            let meta = read_meta_json(&dir);
+            let folder_name = dir
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "unknown".to_string());
+
+            let version = meta
+                .as_ref()
+                .and_then(|m| m.version.clone())
+                .or_else(|| extract_version_from_folder(&folder_name));
+
+            let slug = meta
+                .as_ref()
+                .and_then(|m| m.slug.clone())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| strip_version_suffix(&folder_name));
+
+            let display_name = parsed
+                .name
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| slug.clone());
+
+            let description = parsed
+                .description
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| extract_fallback_summary(&parsed.body));
+
+            let canonical_id = normalize_skill_id(&slug, &display_name);
+
+            let (is_link, link_target) = inspect_link(&dir);
+
+            let mut github_repos = extract_github_repos_from_text(&content);
+            if let Some(git_repo) = extract_github_repo_from_git_config(&dir) {
+                if !github_repos.contains(&git_repo) {
+                    github_repos.insert(0, git_repo);
+                }
+            }
+            if let Some(m) = &meta {
+                for extra in extract_github_repos_from_meta(m) {
+                    if !github_repos.contains(&extra) {
+                        github_repos.insert(0, extra);
+                    }
+                }
+            }
+
+            let install = SkillInstall {
+                agent: root.agent.clone(),
+                agent_key: root.agent_key.clone(),
+                root_dir: root.path.to_string_lossy().to_string(),
+                dir_path: dir.to_string_lossy().to_string(),
+                skill_md_path: skill_md.to_string_lossy().to_string(),
+                version: version.clone(),
+                is_link,
+                link_target,
+                snapshot: install_snapshot(&dir),
+            };
+
+            *agent_count_map.entry(root.agent.clone()).or_insert(0) += 1;
+            agent_roots_map
+                .entry(root.agent.clone())
+                .or_default()
+                .insert(root.path.to_string_lossy().to_string());
+
+            raw_skills.push(RawSkill {
+                canonical_id,
+                slug,
+                name: display_name,
+                description,
+                version,
+                install,
+                markdown: content,
+                github_repos,
+            });
+        }
+    }
+
+    let total_installs = raw_skills.len();
+    let mut grouped: HashMap<String, SkillEntry> = HashMap::new();
+
+    for raw in raw_skills {
+        match grouped.get_mut(&raw.canonical_id) {
+            Some(existing) => {
+                if !existing.agents.contains(&raw.install.agent) {
+                    existing.agents.push(raw.install.agent.clone());
+                }
+                // Prefer richer description / longer markdown / explicit version
+                if raw.description.len() > existing.description.len() {
+                    existing.needs_translation = needs_zh_translation(&raw.description);
+                    existing.description_zh = store
+                        .summary_zh_cache
+                        .get(&text_fingerprint(&raw.description))
+                        .cloned();
+                    existing.description = raw.description;
+                }
+                if existing.version.is_none() && raw.version.is_some() {
+                    existing.version = raw.version;
+                }
+                if raw.markdown.len() > existing.local_markdown.len() {
+                    existing.local_markdown = raw.markdown;
+                    existing.primary_path = raw.install.dir_path.clone();
+                    existing.primary_skill_md = raw.install.skill_md_path.clone();
+                }
+                for repo in raw.github_repos {
+                    if !existing.explicit_github_repos.contains(&repo) {
+                        existing.explicit_github_repos.push(repo);
+                    }
+                }
+                existing.installs.push(raw.install);
+            }
+            None => {
+                let cached = store.github_cache.get(&raw.canonical_id);
+                let cached_repo = store
+                    .manual_bindings
+                    .get(&raw.canonical_id)
+                    .cloned()
+                    .or_else(|| {
+                        cached
+                            .and_then(|c| c.primary.as_ref())
+                            .map(|p| p.full_name.clone())
+                    });
+                let cached_stars = cached.and_then(|c| c.primary.as_ref()).map(|p| p.stars);
+                let has_manual = store.manual_bindings.contains_key(&raw.canonical_id);
+
+                let needs_tr = needs_zh_translation(&raw.description);
+                let desc_zh = store
+                    .summary_zh_cache
+                    .get(&text_fingerprint(&raw.description))
+                    .cloned();
+
+                grouped.insert(
+                    raw.canonical_id.clone(),
+                    SkillEntry {
+                        id: raw.canonical_id,
+                        slug: raw.slug,
+                        name: raw.name,
+                        description: raw.description,
+                        description_zh: desc_zh,
+                        needs_translation: needs_tr,
+                        version: raw.version,
+                        agents: vec![raw.install.agent.clone()],
+                        primary_path: raw.install.dir_path.clone(),
+                        primary_skill_md: raw.install.skill_md_path.clone(),
+                        installs: vec![raw.install],
+                        local_markdown: raw.markdown,
+                        explicit_github_repos: raw.github_repos,
+                        cached_github_repo: cached_repo,
+                        cached_github_stars: cached_stars,
+                        has_manual_binding: has_manual,
+                    },
+                );
+            }
+        }
+    }
+
+    let mut skills: Vec<SkillEntry> = grouped.into_values().collect();
+    for s in &mut skills {
+        s.agents.sort();
+        s.installs.sort_by(|a, b| a.agent.cmp(&b.agent));
+    }
+    skills.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+
+    let mut agent_stats: Vec<AgentStat> = agent_count_map
+        .into_iter()
+        .map(|(agent, count)| AgentStat {
+            root_dirs: agent_roots_map
+                .remove(&agent)
+                .map(|s| s.into_iter().collect())
+                .unwrap_or_default(),
+            agent,
+            count,
+        })
+        .collect();
+    agent_stats.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.agent.cmp(&b.agent)));
+
+    let total_unique = skills.len();
+
+    ScanReport {
+        skills,
+        total_unique,
+        total_installs,
+        agent_stats,
+        scanned_roots,
+        scanned_at: now_epoch_secs(),
+    }
+}
+
+fn collect_skill_dirs(dir: &Path, depth: usize, max_depth: usize) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let fname = entry.file_name().to_string_lossy().to_string();
+        if fname == "node_modules" || fname == ".git" || fname == "target" || fname == "__pycache__" {
+            continue;
+        }
+        if path.join("SKILL.md").is_file() {
+            found.push(path);
+        } else if depth < max_depth {
+            // Allow descending into .system or category folders (e.g., .codex/skills/.system/<skill>)
+            found.extend(collect_skill_dirs(&path, depth + 1, max_depth));
+        }
+    }
+    found
+}
+
+pub(crate) fn install_snapshot(path: &Path) -> Option<crate::models::InstallSnapshot> {
+    let manifest = fs::metadata(path.join("SKILL.md")).ok()?;
+    if !manifest.is_file() || path.to_str().is_none() {
+        return None;
+    }
+    Some(crate::models::InstallSnapshot {
+        resolved: fs::canonicalize(path).ok()?,
+        created: fs::symlink_metadata(path).ok()?.created().ok(),
+        manifest_modified: manifest.modified().ok()?,
+    })
+}
+
+fn inspect_link(path: &Path) -> (bool, Option<String>) {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(_) => return (false, None),
+    };
+    let is_link = meta.file_type().is_symlink();
+    let target = fs::read_link(path)
+        .ok()
+        .map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string());
+    (is_link || target.is_some(), target)
+}
+
+fn read_meta_json(dir: &Path) -> Option<MetaJson> {
+    let meta_path = dir.join("_meta.json");
+    let raw = fs::read_to_string(meta_path).ok()?;
+    serde_json::from_str::<MetaJson>(&raw).ok()
+}
+
+fn extract_github_repos_from_meta(meta: &MetaJson) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut inspect = |s: &str| {
+        for r in extract_github_repos_from_text(s) {
+            if !out.contains(&r) {
+                out.push(r);
+            }
+        }
+    };
+    if let Some(r) = &meta.repo {
+        inspect(r);
+    }
+    if let Some(h) = &meta.homepage {
+        inspect(h);
+    }
+    if let Some(u) = &meta.url {
+        inspect(u);
+    }
+    if let Some(val) = &meta.repository {
+        if let Some(s) = val.as_str() {
+            inspect(s);
+        } else if let Some(u) = val.get("url").and_then(|v| v.as_str()) {
+            inspect(u);
+        }
+    }
+    out
+}
+
+fn extract_github_repo_from_git_config(dir: &Path) -> Option<String> {
+    let cfg = dir.join(".git").join("config");
+    let raw = fs::read_to_string(cfg).ok()?;
+    extract_github_repos_from_text(&raw).into_iter().next()
+}
+
+pub fn parse_skill_md(content: &str) -> ParsedSkillMd {
+    let cleaned = content.trim_start_matches('\u{feff}');
+    let normalized = cleaned.replace("\r\n", "\n");
+    if !normalized.starts_with("---\n") {
+        return ParsedSkillMd {
+            name: None,
+            description: None,
+            body: normalized,
+        };
+    }
+
+    let rest = &normalized[4..];
+    let Some(end_idx) = rest.find("\n---") else {
+        return ParsedSkillMd {
+            name: None,
+            description: None,
+            body: normalized,
+        };
+    };
+
+    let yaml = &rest[..end_idx];
+    let after = &rest[end_idx + 4..];
+    let body = after.trim_start_matches('\n').to_string();
+
+    let mut name: Option<String> = None;
+    let mut description: Option<String> = None;
+
+    let lines: Vec<&str> = yaml.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        let trimmed = line.trim_start();
+        if let Some((k, v)) = trimmed.split_once(':') {
+            let key = k.trim().to_lowercase();
+            let val = v.trim();
+            if key == "name" || key == "description" {
+                let extracted = if val == "|" || val == ">" || val == "|-" || val == ">-" {
+                    let mut buf = Vec::new();
+                    i += 1;
+                    while i < lines.len() {
+                        let next_line = lines[i];
+                        if next_line.starts_with(' ') || next_line.starts_with('\t') || next_line.trim().is_empty() {
+                            buf.push(next_line.trim());
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    let joined = buf.join(" ").trim().to_string();
+                    if key == "name" {
+                        name = Some(joined);
+                    } else {
+                        description = Some(joined);
+                    }
+                    continue;
+                } else {
+                    let mut val_str = unquote_yaml(val);
+                    // Handle indented continuation lines for plain multiline scalars
+                    while i + 1 < lines.len()
+                        && (lines[i + 1].starts_with("  ") || lines[i + 1].starts_with('\t'))
+                        && !lines[i + 1].trim_start().contains(':')
+                    {
+                        i += 1;
+                        if !val_str.is_empty() {
+                            val_str.push(' ');
+                        }
+                        val_str.push_str(lines[i].trim());
+                    }
+                    val_str
+                };
+                if key == "name" && !extracted.is_empty() {
+                    name = Some(extracted);
+                } else if key == "description" && !extracted.is_empty() {
+                    description = Some(extracted);
+                }
+            }
+        }
+        i += 1;
+    }
+
+    ParsedSkillMd {
+        name,
+        description,
+        body,
+    }
+}
+
+fn unquote_yaml(s: &str) -> String {
+    let t = s.trim();
+    if (t.starts_with('"') && t.ends_with('"') && t.len() >= 2)
+        || (t.starts_with('\'') && t.ends_with('\'') && t.len() >= 2)
+    {
+        t[1..t.len() - 1]
+            .replace("\\\"", "\"")
+            .replace("\\n", " ")
+            .trim()
+            .to_string()
+    } else {
+        t.to_string()
+    }
+}
+
+fn extract_fallback_summary(body: &str) -> String {
+    for line in body.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') || t.starts_with("```") || t.starts_with("---") {
+            continue;
+        }
+        let clean = t.trim_start_matches(['-', '*', '>', ' ']).trim();
+        if !clean.is_empty() {
+            return clean.chars().take(180).collect();
+        }
+    }
+    "暂无本地描述，点击右侧从 GitHub 检索详细注解".to_string()
+}
+
+pub fn extract_version_from_folder(folder: &str) -> Option<String> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"-v?(\d+\.\d+(?:\.\d+)?)$").unwrap());
+    re.captures(folder).map(|c| c[1].to_string())
+}
+
+pub fn strip_version_suffix(folder: &str) -> String {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"-v?\d+\.\d+(?:\.\d+)?$").unwrap());
+    re.replace(folder, "").to_string()
+}
+
+pub fn normalize_skill_id(slug: &str, name: &str) -> String {
+    let base = if !slug.trim().is_empty() { slug } else { name };
+    let stripped = strip_version_suffix(base.trim());
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in stripped.to_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(&ch) {
+            out.push(ch);
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    let res = out.trim_matches('-').to_string();
+    if res.is_empty() {
+        "skill".to_string()
+    } else {
+        res
+    }
+}
+
+pub fn extract_github_repos_from_text(text: &str) -> Vec<String> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:https?://github\.com/|git@github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)")
+            .unwrap()
+    });
+    let mut repos: Vec<String> = Vec::new();
+    let ignored_owners = ["topics", "search", "explore", "marketplace", "settings", "orgs", "features", "pricing"];
+    for cap in re.captures_iter(text) {
+        let mut full = cap[1].trim_end_matches(['.', ',', ';', ')', ']', '"', '\'', '/']).to_string();
+        if let Some(stripped) = full.strip_suffix(".git") {
+            full = stripped.to_string();
+        }
+        let parts: Vec<&str> = full.split('/').collect();
+        if parts.len() != 2 {
+            continue;
+        }
+        if ignored_owners.contains(&parts[0].to_lowercase().as_str()) {
+            continue;
+        }
+        if parts[1].eq_ignore_ascii_case("issues")
+            || parts[1].eq_ignore_ascii_case("pull")
+            || parts[1].eq_ignore_ascii_case("blob")
+        {
+            continue;
+        }
+        if !repos.iter().any(|r| r.eq_ignore_ascii_case(&full)) {
+            repos.push(full);
+        }
+    }
+    repos
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tolerates_incomplete_manifest_during_rescan() {
+        assert_eq!(parse_skill_md("---").body, "---");
+    }
+
+    #[test]
+    fn parses_single_and_multiline_frontmatter() {
+        let md = "---\nname: brainstorming\ndescription: >-\n  Explore user intent\n  before building.\n---\n# Title\nBody";
+        let parsed = parse_skill_md(md);
+        assert_eq!(parsed.name.as_deref(), Some("brainstorming"));
+        assert_eq!(
+            parsed.description.as_deref(),
+            Some("Explore user intent before building.")
+        );
+        assert!(parsed.body.starts_with("# Title"));
+    }
+
+    #[test]
+    fn strips_version_and_normalizes_id() {
+        assert_eq!(strip_version_suffix("1password-1.0.1"), "1password");
+        assert_eq!(extract_version_from_folder("debug-pro-1.0.0").as_deref(), Some("1.0.0"));
+        assert_eq!(normalize_skill_id("ui-ux-pro-max-0.1.0", "UI UX"), "ui-ux-pro-max");
+        assert_eq!(normalize_skill_id("antigravity_guide", "Guide"), "antigravity-guide");
+    }
+
+    #[test]
+    fn extracts_github_repos_cleanly() {
+        let text = "See https://github.com/obra/superpowers.git and git@github.com:anthropics/skills.git or https://github.com/topics/ai";
+        let repos = extract_github_repos_from_text(text);
+        assert_eq!(repos, vec!["obra/superpowers", "anthropics/skills"]);
+    }
+
+    #[test]
+    fn scans_local_machine_skills_without_panicking() {
+        let report = scan_all_skills(&StoreData::default());
+        println!(
+            "Local scan found {} unique skills across {} installs in {} roots:",
+            report.total_unique,
+            report.total_installs,
+            report.scanned_roots.len()
+        );
+        for st in &report.agent_stats {
+            println!("  - {}: {} skills", st.agent, st.count);
+        }
+        assert!(report.total_unique <= report.total_installs);
+    }
+}

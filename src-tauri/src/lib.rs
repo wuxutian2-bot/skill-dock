@@ -1,0 +1,567 @@
+mod deletion;
+pub mod github;
+pub mod island;
+pub mod models;
+pub mod scanner;
+pub mod store;
+pub mod translate;
+
+use island::{position_pill, set_expanded_state, should_ignore_blur, toggle_island, IslandRuntime};
+use models::{AppSettings, DeleteSkillResult, GithubLookupResult, ScanReport, SkillEntry, StoreData};
+use std::path::Path;
+use std::process::Command;
+use std::sync::atomic::Ordering;
+use std::sync::Mutex;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, State, WindowEvent};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+struct AppState {
+    store: Mutex<StoreData>,
+    last_report: Mutex<Option<ScanReport>>,
+}
+
+#[tauri::command]
+fn scan_skills(state: State<'_, AppState>) -> Result<ScanReport, String> {
+    let store_guard = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+    let report = scanner::scan_all_skills(&store_guard);
+    drop(store_guard);
+    if let Ok(mut rep) = state.last_report.lock() {
+        *rep = Some(report.clone());
+    }
+    Ok(report)
+}
+
+#[tauri::command]
+fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
+    let guard = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+    Ok(guard.settings.clone())
+}
+
+#[tauri::command]
+fn save_settings(
+    settings: AppSettings,
+    state: State<'_, AppState>,
+) -> Result<AppSettings, String> {
+    let mut guard = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+    store::update_settings_in_store(&mut guard, settings.clone())?;
+    Ok(settings)
+}
+
+#[tauri::command]
+fn save_pill_position(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Option<f64>, String> {
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let pos = window
+        .outer_position()
+        .map_err(|e| format!("读取窗口位置失败: {e}"))?;
+    let logical_x = pos.x as f64 / scale;
+
+    // Snap Y back to top margin so the island stays sleek at the top edge
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten());
+    if let Some(m) = monitor {
+        let my = m.position().y as f64 / m.scale_factor();
+        let _ = window.set_position(tauri::LogicalPosition::new(
+            logical_x,
+            my + island::TOP_MARGIN,
+        ));
+    }
+
+    let mut guard = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.settings.pill_x = Some(logical_x);
+    store::save_store(&guard)?;
+    Ok(Some(logical_x))
+}
+
+#[tauri::command]
+fn set_island_expanded(
+    expanded: bool,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    runtime: State<'_, IslandRuntime>,
+) -> Result<bool, String> {
+    let saved_x = state
+        .store
+        .lock()
+        .map(|g| g.settings.pill_x)
+        .unwrap_or(None);
+    set_expanded_state(&window, &runtime, expanded, saved_x);
+    Ok(expanded)
+}
+
+#[tauri::command]
+async fn lookup_skill_github(
+    skill_id: String,
+    force_refresh: bool,
+    state: State<'_, AppState>,
+) -> Result<GithubLookupResult, String> {
+    let skill: SkillEntry = {
+        let rep = state
+            .last_report
+            .lock()
+            .map_err(|_| "状态锁异常".to_string())?;
+        rep.as_ref()
+            .and_then(|r| r.skills.iter().find(|s| s.id == skill_id))
+            .cloned()
+            .ok_or_else(|| "未找到该 Skill，请先刷新列表".to_string())?
+    };
+
+    let mut store_snapshot = {
+        state
+            .store
+            .lock()
+            .map_err(|_| "状态锁异常".to_string())?
+            .clone()
+    };
+
+    let result = github::lookup_github_for_skill(&skill, &mut store_snapshot, force_refresh).await;
+
+    if !result.from_cache {
+        merge_github_result(&state, &skill, &store_snapshot, false)?;
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+async fn bind_skill_github(
+    skill_id: String,
+    repo_input: String,
+    state: State<'_, AppState>,
+) -> Result<GithubLookupResult, String> {
+    let skill: SkillEntry = {
+        let rep = state
+            .last_report
+            .lock()
+            .map_err(|_| "状态锁异常".to_string())?;
+        rep.as_ref()
+            .and_then(|r| r.skills.iter().find(|s| s.id == skill_id))
+            .cloned()
+            .ok_or_else(|| "未找到该 Skill，请先刷新列表".to_string())?
+    };
+
+    let mut store_snapshot = {
+        state
+            .store
+            .lock()
+            .map_err(|_| "状态锁异常".to_string())?
+            .clone()
+    };
+
+    let result = github::bind_github_repo(&skill, &repo_input, &mut store_snapshot).await?;
+
+    merge_github_result(&state, &skill, &store_snapshot, true)?;
+    Ok(result)
+}
+
+// A request can finish after deletion. Never write its stale copy of the entire store.
+fn merge_github_result(
+    state: &AppState,
+    skill: &SkillEntry,
+    snapshot: &StoreData,
+    binding: bool,
+) -> Result<(), String> {
+    let mut store = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+    let report = state.last_report.lock().map_err(|_| "状态锁异常".to_string())?;
+    let current = report.as_ref().and_then(|r| r.skills.iter().find(|s| s.id == skill.id));
+    if !current.is_some_and(|s| {
+        s.primary_path == skill.primary_path
+            && s.explicit_github_repos == skill.explicit_github_repos
+    }) {
+        return Ok(());
+    }
+    if binding {
+        if let Some(repo) = snapshot.manual_bindings.get(&skill.id) {
+            store.manual_bindings.insert(skill.id.clone(), repo.clone());
+            store.github_cache.remove(&skill.id);
+        }
+    } else if store.manual_bindings.get(&skill.id) != snapshot.manual_bindings.get(&skill.id) {
+        return Ok(());
+    }
+    if let Some(cached) = snapshot.github_cache.get(&skill.id) {
+        store.github_cache.insert(skill.id.clone(), cached.clone());
+    }
+    store::save_store(&store)
+}
+
+#[tauri::command]
+fn unbind_skill_github(skill_id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let mut guard = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.manual_bindings.remove(&skill_id);
+    guard.github_cache.remove(&skill_id);
+    store::save_store(&guard)
+}
+
+#[tauri::command]
+fn copy_to_clipboard(text: String) -> Result<(), String> {
+    let mut clipboard =
+        arboard::Clipboard::new().map_err(|e| format!("初始化剪贴板失败: {e}"))?;
+    clipboard
+        .set_text(text)
+        .map_err(|e| format!("写入剪贴板失败: {e}"))
+}
+
+#[tauri::command]
+fn open_folder(path: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    if !p.exists() {
+        return Err("路径不存在".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if p.is_file() {
+            Command::new("explorer.exe")
+                .arg(format!("/select,{}", p.display()))
+                .spawn()
+                .map_err(|e| format!("打开资源管理器失败: {e}"))?;
+        } else {
+            Command::new("explorer.exe")
+                .arg(p)
+                .spawn()
+                .map_err(|e| format!("打开目录失败: {e}"))?;
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Command::new("open")
+            .arg(p)
+            .spawn()
+            .map_err(|e| format!("打开目录失败: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("仅允许打开 http/https 链接".to_string());
+    }
+    if trimmed.contains(['"', '\'', '\n', '\r']) {
+        return Err("链接包含非法字符".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", trimmed])
+            .spawn()
+            .map_err(|e| format!("打开浏览器失败: {e}"))?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("打开浏览器失败: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn open_cache_dir() -> Result<(), String> {
+    let dir = store::app_data_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("无法打开缓存目录: {e}"))?;
+    open_folder(dir.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn reset_pill_position(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    runtime: State<'_, IslandRuntime>,
+) -> Result<(), String> {
+    let mut guard = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.settings.pill_x = None;
+    store::save_store(&guard)?;
+    drop(guard);
+
+    let expanded = runtime.expanded.load(Ordering::SeqCst);
+    set_expanded_state(&window, &runtime, expanded, None);
+    Ok(())
+}
+
+#[tauri::command]
+async fn translate_text(
+    text: String,
+    force: bool,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    if !translate::needs_zh_translation(&text) {
+        return Ok(text);
+    }
+    let key = translate::text_fingerprint(&text);
+    let settings = {
+        let guard = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+        if !force {
+            if let Some(cached) = guard.summary_zh_cache.get(&key) {
+                return Ok(cached.clone());
+            }
+        }
+        guard.settings.clone()
+    };
+
+    let translated = translate::translate_plain_to_zh(&text, &settings).await?;
+
+    if let Ok(mut guard) = state.store.lock() {
+        guard.summary_zh_cache.insert(key, translated.clone());
+        let _ = store::save_store(&guard);
+    }
+    Ok(translated)
+}
+
+#[tauri::command]
+async fn translate_markdown(
+    markdown: String,
+    force: bool,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    if !translate::needs_zh_translation(&markdown) {
+        return Ok(markdown);
+    }
+    let key = translate::text_fingerprint(&markdown);
+    let settings = {
+        let guard = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+        if !force {
+            if let Some(cached) = guard.doc_zh_cache.get(&key) {
+                return Ok(cached.clone());
+            }
+        }
+        guard.settings.clone()
+    };
+
+    let translated = translate::translate_markdown_to_zh(&markdown, &settings).await?;
+
+    if let Ok(mut guard) = state.store.lock() {
+        guard.doc_zh_cache.insert(key, translated.clone());
+        let _ = store::save_store(&guard);
+    }
+    Ok(translated)
+}
+
+#[tauri::command]
+fn delete_skill_installs(
+    skill_id: String,
+    dir_paths: Vec<String>,
+    move_to_trash: bool,
+    state: State<'_, AppState>,
+) -> Result<DeleteSkillResult, String> {
+    if dir_paths.is_empty() {
+        return Err("请至少选择一处安装目录".to_string());
+    }
+
+    let skill: SkillEntry = {
+        let rep = state
+            .last_report
+            .lock()
+            .map_err(|_| "状态锁异常".to_string())?;
+        rep.as_ref()
+            .and_then(|r| r.skills.iter().find(|s| s.id == skill_id))
+            .cloned()
+            .ok_or_else(|| "未找到该 Skill，请先刷新列表".to_string())?
+    };
+
+    let current = {
+        let guard = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+        scanner::scan_all_skills(&guard)
+    };
+    let (deleted_paths, failed) =
+        deletion::delete_selected(&skill, &current, dir_paths, move_to_trash);
+
+    // Re-scan and clean up cache if the skill has been completely removed
+    let report = {
+        let mut store_guard = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
+        let new_report = scanner::scan_all_skills(&store_guard);
+        let still_exists = new_report.skills.iter().any(|s| s.id == skill_id);
+        if !still_exists && !deleted_paths.is_empty() {
+            let mut changed = false;
+            if store_guard.manual_bindings.remove(&skill_id).is_some() {
+                changed = true;
+            }
+            if store_guard.github_cache.remove(&skill_id).is_some() {
+                changed = true;
+            }
+            if changed {
+                let _ = store::save_store(&store_guard);
+            }
+        }
+        *state.last_report.lock().map_err(|_| "状态锁异常".to_string())? = Some(new_report.clone());
+        new_report
+    };
+
+    let moved_to_trash = move_to_trash
+        && skill.installs.iter().any(|i| !i.is_link && deleted_paths.contains(&i.dir_path));
+    Ok(DeleteSkillResult {
+        skill_id,
+        deleted_paths,
+        failed,
+        moved_to_trash,
+        report,
+    })
+}
+
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let initial_store = store::load_store();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(AppState {
+            store: Mutex::new(initial_store),
+            last_report: Mutex::new(None),
+        })
+        .manage(IslandRuntime::default())
+        .setup(|app| {
+            let saved_x = app
+                .state::<AppState>()
+                .store
+                .lock()
+                .ok()
+                .and_then(|g| g.settings.pill_x);
+
+            if let Some(window) = app.get_webview_window("main") {
+                position_pill(&window, saved_x);
+                let _ = window.show();
+
+                let win_handle = window.clone();
+                let app_handle = app.handle().clone();
+                window.on_window_event(move |event| {
+                    if let WindowEvent::Focused(false) = event {
+                        let runtime = app_handle.state::<IslandRuntime>();
+                        if !runtime.expanded.load(Ordering::SeqCst) || should_ignore_blur(&runtime) {
+                            return;
+                        }
+                        let (pinned, px) = app_handle
+                            .state::<AppState>()
+                            .store
+                            .lock()
+                            .map(|g| (g.settings.pinned, g.settings.pill_x))
+                            .unwrap_or((false, None));
+                        if !pinned {
+                            set_expanded_state(&win_handle, &runtime, false, px);
+                        }
+                    }
+                });
+            }
+
+            // System tray
+            let show_item = MenuItem::with_id(app, "toggle", "展开 / 收起灵动岛 (Alt+S)", true, None::<&str>)?;
+            let rescan_item = MenuItem::with_id(app, "rescan", "重新扫描本机 Skills", true, None::<&str>)?;
+            let reset_pos_item = MenuItem::with_id(app, "reset_pos", "居中灵动岛位置", true, None::<&str>)?;
+            let cache_item = MenuItem::with_id(app, "open_cache", "打开缓存与配置目录", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "退出 Skill 灵动岛", true, None::<&str>)?;
+            let menu = Menu::with_items(
+                app,
+                &[&show_item, &rescan_item, &reset_pos_item, &cache_item, &quit_item],
+            )?;
+
+            let tray_icon = app.default_window_icon().cloned();
+            let mut tray_builder = TrayIconBuilder::new()
+                .tooltip("Skill 灵动岛 (Alt+S)")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "toggle" => {
+                        let px = app
+                            .state::<AppState>()
+                            .store
+                            .lock()
+                            .ok()
+                            .and_then(|g| g.settings.pill_x);
+                        toggle_island(app, px);
+                    }
+                    "rescan" => {
+                        let _ = app.emit("island:rescan", ());
+                    }
+                    "reset_pos" => {
+                        if let Ok(mut g) = app.state::<AppState>().store.lock() {
+                            g.settings.pill_x = None;
+                            let _ = store::save_store(&g);
+                        }
+                        if let Some(w) = app.get_webview_window("main") {
+                            let rt = app.state::<IslandRuntime>();
+                            let exp = rt.expanded.load(Ordering::SeqCst);
+                            set_expanded_state(&w, &rt, exp, None);
+                        }
+                    }
+                    "open_cache" => {
+                        let _ = open_cache_dir();
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        let px = app
+                            .state::<AppState>()
+                            .store
+                            .lock()
+                            .ok()
+                            .and_then(|g| g.settings.pill_x);
+                        toggle_island(app, px);
+                    }
+                });
+
+            if let Some(icon) = tray_icon {
+                tray_builder = tray_builder.icon(icon);
+            }
+            let _ = tray_builder.build(app)?;
+
+            // Global hotkey Alt+S
+            let shortcut = Shortcut::new(Some(Modifiers::ALT), Code::KeyS);
+            let _ = app
+                .global_shortcut()
+                .on_shortcut(shortcut, |app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        let px = app
+                            .state::<AppState>()
+                            .store
+                            .lock()
+                            .ok()
+                            .and_then(|g| g.settings.pill_x);
+                        toggle_island(app, px);
+                    }
+                });
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            scan_skills,
+            get_settings,
+            save_settings,
+            save_pill_position,
+            reset_pill_position,
+            set_island_expanded,
+            lookup_skill_github,
+            bind_skill_github,
+            unbind_skill_github,
+            translate_text,
+            translate_markdown,
+            copy_to_clipboard,
+            open_folder,
+            open_external_url,
+            open_cache_dir,
+            delete_skill_installs,
+            quit_app,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Skill Island");
+}

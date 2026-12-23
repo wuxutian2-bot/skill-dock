@@ -1,0 +1,24 @@
+{
+  "name": "skill-island",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "package:windows": "tauri build --bundles nsis && node scripts/stage-windows.mjs",
+    "preview": "vite preview",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "~2.11.0",
+    "dompurify": "^3.2.4",
+    "marked": "^15.0.7"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0",
+    "@types/dompurify": "^3.2.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}
