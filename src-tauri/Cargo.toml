@@ -3,6 +3,7 @@ name = "skill-island"
 version = "1.0.0"
 description = "Desktop Dynamic Island for inspecting local AI Agent skills and their GitHub documentation"
 authors = ["Skill Island"]
+license = "Apache-2.0"
 edition = "2021"
 rust-version = "1.88"
 
