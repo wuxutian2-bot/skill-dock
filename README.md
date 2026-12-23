@@ -4,7 +4,7 @@
 
 ## 快速使用
 
-推荐使用 Windows 10 / 11 x64 的中文安装包 **`SkillIsland-1.0.0-Windows-x64-Setup.exe`**。双击后按向导安装，完成后从开始菜单打开 SkillIsland。卸载时在 Windows「设置 → 应用」中选择 SkillIsland。
+推荐使用 Windows 10 / 11 x64 的中文安装包 **`SkillIsland-1.1.1-Windows-x64-Setup.exe`**。双击后按向导安装，完成后从开始菜单打开 SkillIsland。卸载时在 Windows「设置 → 应用」中选择 SkillIsland。
 
 安装程序会检测 x64 的 Visual C++ 运行库和 Microsoft Edge WebView2。已满足要求的组件会跳过。缺少组件时，安装程序会通过 Windows PowerShell 从微软下载，验证微软签名和文件名，再自动安装并重新检测。请保持联网，系统可能会要求管理员授权。安装失败时可按提示重试，或先手动安装 [Visual C++ x64](https://aka.ms/vc14/vc_redist.x64.exe) 和 [WebView2 Runtime](https://developer.microsoft.com/zh-cn/microsoft-edge/webview2/) 再运行安装包。
 
@@ -26,13 +26,26 @@
    - 缓存保存在 `%LOCALAPPDATA%\SkillIsland\store.json`。
 3. **内置自动中文翻译 + 永久缓存**：
    - 无需配置 API Key，内置必应翻译 + MyMemory 直连双引擎兜底，打开面板自动将英文 Skill 简介、GitHub 仓库简介与详细 README / 本地 `SKILL.md` 翻译成简体中文并本地缓存。
-   - 翻译 Markdown 时自动保护代码块、终端命令和链接原样不被破坏；支持顶栏 **`译 全部`** 一键翻译所有英文简介，详情页随时点击 **`看原文 / 看中文`** 秒切。
+   - 翻译 Markdown 时自动保护代码块、终端命令和链接原样不被破坏；支持顶栏 **翻译** 一键翻译所有英文简介，详情页随时点击 **原文 / 中文** 秒切。
    - 也支持在「设置」中填入自定义 OpenAI 兼容 API（如 DeepSeek / GPT）以获得大模型级技术文档翻译。
-4. **跨 Agent 一键复用**：详情页底部支持一键打开 GitHub、复制仓库链接、复制安装命令（`npx skills add ...`）、复制「跨 Agent 提示词」（含 GitHub 地址与本地 `SKILL.md` 路径）、复制本地 `SKILL.md` 全文或打开所在目录。
+4. **跨 Agent 复用**：用「复制提示词」让另一个对话参考本机文档。旁边的下拉箭头可复制 SKILL.md，匹配仓库后也能复制仓库链接和安装命令。需要持久安装时，点击「安装到其他 Agent」。安装直接读取本机文件，无需访问 GitHub 或执行安装命令。
+
+## 安装到其他 Agent
+
+1. 选择带有标准 `SKILL.md` 的 Skill。点击「安装到其他 Agent」，核对来源路径和版本。
+2. 勾选一个或多个目标。点击右上角「路径」查看来源和目标的完整路径。「新建目录」表示对应目录还不存在，灵动岛不会安装 Agent 本身。已有同名 Skill 或同名目录时不会覆盖。
+3. 推荐用「独立复制」保留一份可独立维护的副本。选「共享链接」会创建指向源目录的目录联接，修改会同步，移动或删除来源会使链接失效。
+4. 确认后，灵动岛逐个写入并重新扫描。完成页可以直接打开新目录。请在目标 Agent 的新会话中查找 Skill，必要时重启目标 Agent。
+
+选择「Codex · Agents 共享」会写入 [Codex 用户级目录](https://developers.openai.com/codex/skills/) `%USERPROFILE%\.agents\skills`。其他读取该目录的 Agent 也可发现这些文件。Codex 筛选会合并该目录与 `.codex\skills` 的结果并去重，数字仅代表灵动岛扫描到的 Skill。
+
+例如，将 Antigravity 的 `agy-customizations` 安装到 Codex，得到的是定制指南和配套文档。原生插件、界面、工具权限、Hooks 和 MCP 服务不会自动迁移。Python、Node.js 等运行环境和依赖需自行配置。
+
+只安装可信来源。复制时跳过常见的本地凭据文件、版本库、虚拟环境和依赖目录，无法识别所有写在正文或脚本里的敏感内容。共享链接直接暴露整个来源目录，检测到常见敏感配置文件时会禁用链接。安装过程不会运行 Skill 附带的脚本。
 
 ## 删除 Skill
 
-在「本地 SKILL.md」里点击某个安装位置旁的「删除」，只会预选该位置。底部「删除 Skill」可以批量操作，多处安装或单个内置 Skill 默认不勾选。按 Esc 可以取消。
+在「SKILL.md」里点击某个安装位置旁的「删除」，只会预选该位置。底部的垃圾桶按钮可以批量操作，多处安装或单个内置 Skill 默认不勾选。按 Esc 可以取消。
 
 每次打开确认框，普通文件夹默认移入 Windows 回收站。取消勾选后，确认按钮会显示「永久删除」。两种方式都会处理整个文件夹及其中的文件。软链接和目录联接只移除链接本身，链接不进入回收站。
 

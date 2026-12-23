@@ -1,4 +1,5 @@
 mod deletion;
+mod installation;
 pub mod github;
 pub mod island;
 pub mod models;
@@ -559,6 +560,8 @@ pub fn run() {
             open_folder,
             open_external_url,
             open_cache_dir,
+            installation::install_options,
+            installation::install_skill,
             delete_skill_installs,
             quit_app,
         ])

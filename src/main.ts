@@ -1,4 +1,6 @@
 import "./styles.css";
+import { icon } from "./icons";
+import { openInstallDialog, installDialogActive, dismissInstallDialog, installing } from "./install";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -170,7 +172,7 @@ function getFilteredSkills(): SkillEntry[] {
   if (!state.report) return [];
   const q = state.searchQuery.trim().toLowerCase();
   return state.report.skills.filter((s) => {
-    if (state.selectedAgent !== "ALL" && !s.agents.includes(state.selectedAgent)) {
+    if (state.selectedAgent !== "ALL" && !matchesAgent(s, state.selectedAgent)) {
       return false;
     }
     if (!q) return true;
@@ -179,7 +181,7 @@ function getFilteredSkills(): SkillEntry[] {
       s.slug,
       s.description,
       s.descriptionZh ?? "",
-      s.agents.join(" "),
+      s.agents.join(" "), s.agents.includes("Agents") ? "Codex" : "",
       s.cachedGithubRepo ?? "",
       s.explicitGithubRepos.join(" "),
       s.primaryPath,
@@ -213,7 +215,8 @@ async function loadSettings() {
 }
 
 async function runScan(notify = false) {
-  if (state.deleting || state.scanning) return;
+  if (state.deleting || state.scanning || installing()) return;
+  dismissInstallDialog();
   if (state.deleteModalSkillId) closeDeleteModal();
   state.scanning = true;
   if (state.expanded) {
@@ -266,13 +269,10 @@ function renderSkillCardBadgesHtml(skill: SkillEntry): string {
           skill.cachedGithubRepo ?? skill.explicitGithubRepos[0]
         )}">GH</span>`
       : "";
-  const langBadge = skill.needsTranslation
-    ? skill.descriptionZh
-      ? `<span class="lang-mini-badge zh" title="已翻译为中文并缓存">译</span>`
-      : `<span class="lang-mini-badge" title="英文简介，点击自动翻译">EN</span>`
+  const langBadge = skill.needsTranslation && !skill.descriptionZh
+    ? `<span class="lang-mini-badge" title="英文简介">EN</span>`
     : "";
-  const verTag = skill.version ? `<span class="ver-tag">v${escapeHtml(skill.version)}</span>` : "";
-  return `${langBadge}${ghIndicator}${verTag}`;
+  return `${langBadge}${ghIndicator}`;
 }
 
 function updateSkillCardInPlace(skill: SkillEntry) {
@@ -374,14 +374,15 @@ async function startBatchTranslateAll() {
 function updateTranslateHeaderBtn() {
   const btn = document.getElementById("btn-batch-translate");
   if (!btn) return;
+  const rem = countUntranslatedSkills();
+  btn.hidden = !state.batchTranslating && rem === 0;
   if (state.batchTranslating) {
     btn.classList.add("active");
     btn.textContent = `译 ${state.batchDone}/${state.batchTotal}`;
     btn.title = "点击暂停批量翻译";
   } else {
-    const rem = countUntranslatedSkills();
-    btn.classList.toggle("active", rem === 0);
-    btn.textContent = rem > 0 ? `译 全部(${rem})` : "译 已全中";
+    btn.classList.remove("active");
+    btn.textContent = `翻译 (${rem})`;
     btn.title = rem > 0 ? `一键翻译剩余 ${rem} 个英文 Skill 简介并永久缓存` : "所有英文简介均已缓存为中文";
   }
 }
@@ -451,7 +452,7 @@ function getCurrentDocInfo(skill: SkillEntry): { key: string; markdown: string }
         markdown: gh.readmeMarkdown,
       };
     }
-    if (gh && gh.status !== "found") {
+    if (gh) {
       return {
         key: `local:${skill.id}:${skill.localMarkdown.length}`,
         markdown: skill.localMarkdown,
@@ -501,6 +502,7 @@ function applyExpandedView(expand: boolean) {
 
   state.expanded = expand;
   if (!expand) {
+    dismissInstallDialog();
     state.showSettings = false;
     state.showBindInput = false;
     state.deleteModalSkillId = null;
@@ -659,8 +661,8 @@ async function openLocalFolder(path: string) {
 
 function buildCrossAgentPrompt(skill: SkillEntry, gh?: GithubLookupResult): string {
   const summary = skill.descriptionZh ?? skill.description;
-  const lines = [`请参考并使用以下 Skill 来完成接下来的任务：`, `- Skill 名称：${skill.name}`];
-  if (gh?.primary) {
+  const lines = [`请在本次任务中优先读取本机 SKILL.md，并按需查阅同目录的配套文件。`, `- Skill 名称：${skill.name}`];
+  if (gh?.primary && gh.source !== "search") {
     lines.push(`- GitHub 仓库与详解：${gh.primary.htmlUrl}`);
   }
   lines.push(`- 本机 SKILL.md 路径：${skill.primarySkillMd}`);
@@ -736,10 +738,10 @@ function renderPill() {
 
 function renderSkillListHtml(filtered: SkillEntry[], selectedId: string | null): string {
   if (state.scanning && !state.report) {
-    return `<div class="empty-state">正在扫描本机全部 Agent 的 Skill 目录...</div>`;
+    return `<div class="empty-state">正在扫描…</div>`;
   }
   if (filtered.length === 0) {
-    return `<div class="empty-state">没有匹配的 Skill<br/><span style="font-size:11px">可清空搜索词或在设置中添加自定义目录</span></div>`;
+    return `<div class="empty-state">没有匹配的 Skill</div>`;
   }
   return filtered
     .map((skill) => {
@@ -785,51 +787,38 @@ function renderMarkdownWithTranslationBanner(
   let bannerHtml = "";
   let mdToRender = originalMd;
 
-  if (isEnglish) {
-    if (isTranslating) {
-      bannerHtml = `
-        <div class="translate-banner">
-          <span>🌐 正在将英文 ${escapeHtml(label)} 翻译为中文（代码块与命令自动保留原样）...</span>
-        </div>
-      `;
-    } else if (translatedMd && !state.showOriginalDoc) {
-      mdToRender = translatedMd;
-      bannerHtml = `
-        <div class="translate-banner">
-          <span>🌐 已自动翻译为中文并本地缓存（代码块保留原样）</span>
-          <button class="mini-btn" id="btn-toggle-doc-lang">查看英文原文</button>
-        </div>
-      `;
-    } else if (translatedMd && state.showOriginalDoc) {
-      bannerHtml = `
-        <div class="translate-banner">
-          <span>当前正在查看英文原文</span>
-          <button class="mini-btn primary" id="btn-toggle-doc-lang">切回中文译文</button>
-        </div>
-      `;
-    } else if (err) {
-      bannerHtml = `
-        <div class="translate-banner" style="border-color:rgba(248,113,113,0.35);color:#fecaca">
-          <span>${escapeHtml(err)}</span>
-          <button class="mini-btn" id="btn-translate-doc-now">重试翻译</button>
-        </div>
-      `;
-    } else {
-      bannerHtml = `
-        <div class="translate-banner">
-          <span>检测到该 ${escapeHtml(label)} 为英文文档</span>
-          <button class="mini-btn primary" id="btn-translate-doc-now">🌐 一键翻译成中文</button>
-        </div>
-      `;
-    }
+  if (isEnglish && isTranslating) {
+    bannerHtml = `<div class="translate-banner" role="status">正在翻译 ${escapeHtml(label)}…</div>`;
+  } else if (isEnglish && translatedMd && !state.showOriginalDoc) {
+    mdToRender = translatedMd;
+  } else if (isEnglish && !translatedMd && err) {
+    bannerHtml = `<div class="translate-banner" role="alert">
+      <span>${escapeHtml(err)}</span>
+      <button class="mini-btn" id="btn-translate-doc-now">重试</button>
+    </div>`;
   }
 
   return `${bannerHtml}<div class="md-body">${renderSafeMarkdown(mdToRender)}</div>`;
 }
 
+function renderSummaryHtml(skill: SkillEntry) {
+  const summaryText =
+    skill.descriptionZh && !state.showOriginalSummary
+      ? skill.descriptionZh
+      : skill.description;
+  const summaryToggleHtml = skill.needsTranslation
+    ? skill.descriptionZh
+      ? `<button class="summary-orig-toggle" id="btn-toggle-summary-lang">${
+          state.showOriginalSummary ? "中文" : "原文"
+        }</button>`
+      : `<button class="summary-orig-toggle" id="btn-translate-summary-now">翻译</button>`
+    : "";
+  return `${escapeHtml(summaryText)}${summaryToggleHtml}`;
+}
+
 function renderDetailHtml(skill: SkillEntry | null): string {
   if (!skill) {
-    return `<div class="empty-state">选择左侧任意 Skill 查看详细说明与 GitHub 注解</div>`;
+    return `<div class="empty-state">请选择 Skill</div>`;
   }
 
   const gh = state.githubCache[skill.id];
@@ -845,24 +834,11 @@ function renderDetailHtml(skill: SkillEntry | null): string {
       return `
         <button class="install-pill" data-open-folder="${escapeHtml(inst.dirPath)}" title="点击在资源管理器打开：${escapeHtml(inst.dirPath)}">
           <span class="chip-dot" style="background:${c.dot}"></span>
-          <span>${escapeHtml(inst.agent)}${linkMark}</span>
+          <span>${escapeHtml(inst.agentKey === "agents" ? "Agents · Codex 共享" : inst.agent)}${linkMark}</span>
         </button>
       `;
     })
     .join("");
-
-  // Header summary with Chinese/original toggle
-  const summaryText =
-    skill.descriptionZh && !state.showOriginalSummary
-      ? skill.descriptionZh
-      : skill.description;
-  const summaryToggleHtml = skill.needsTranslation
-    ? skill.descriptionZh
-      ? `<button class="summary-orig-toggle" id="btn-toggle-summary-lang">${
-          state.showOriginalSummary ? "[看中文]" : "[看英文原文]"
-        }</button>`
-      : `<button class="summary-orig-toggle" id="btn-translate-summary-now">[翻译简介]</button>`
-    : "";
 
   let bodyHtml = "";
   if (state.activeTab === "github") {
@@ -885,27 +861,22 @@ function renderDetailHtml(skill: SkillEntry | null): string {
     if (loading) {
       bodyHtml = `
         ${bindRowHtml}
-        <div class="gh-card">
+        <div class="gh-card" role="status" aria-label="正在查询 GitHub">
           <div class="shimmer" style="width:45%"></div>
           <div class="shimmer" style="width:85%"></div>
           <div class="shimmer" style="width:60%"></div>
         </div>
-        <div style="font-size:12px;color:var(--text-muted);text-align:center;margin-top:16px">
-          正在优先从 GitHub 检索 <strong>${escapeHtml(skill.name)}</strong> 的仓库与详细 README 注解...
-        </div>
       `;
     } else if (gh && gh.status === "found" && gh.primary) {
       const repo = gh.primary;
-      const topicsHtml = repo.topics
-        .slice(0, 6)
-        .map((t) => `<span class="topic-pill">#${escapeHtml(t)}</span>`)
-        .join("");
+      const repoInfo = [gh.fromCache && "本地缓存", gh.usedGhAuth && "gh 认证", ...repo.topics]
+        .filter(Boolean).join(" · ");
 
       const candHtml =
         gh.candidates.length > 1
           ? `
-            <div class="candidates-box">
-              <div class="candidates-label">匹配候选仓库（点击可切换并永久记住绑定）：</div>
+            <details class="candidates-box">
+              <summary class="candidates-label">切换绑定仓库 (${gh.candidates.length})</summary>
               <div class="candidates-list">
                 ${gh.candidates
                   .map(
@@ -921,7 +892,7 @@ function renderDetailHtml(skill: SkillEntry | null): string {
                   )
                   .join("")}
               </div>
-            </div>
+            </details>
           `
           : "";
 
@@ -937,7 +908,7 @@ function renderDetailHtml(skill: SkillEntry | null): string {
           )
         : `
           <div class="status-box">
-            <p>该仓库暂无可直接读取的 README，已为你展示本地 SKILL.md 文档：</p>
+            <p>本地 SKILL.md · 暂无 README</p>
           </div>
           ${renderMarkdownWithTranslationBanner(
             `local:${skill.id}:${skill.localMarkdown.length}`,
@@ -959,33 +930,19 @@ function renderDetailHtml(skill: SkillEntry | null): string {
             </div>
           </div>
           ${ghDescDisplay ? `<div class="gh-desc">${escapeHtml(ghDescDisplay)}</div>` : ""}
-          <div class="gh-meta-row">
-            <span class="reason-pill">${escapeHtml(repo.matchReason)}</span>
-            ${gh.fromCache ? `<span class="ver-tag">本地缓存</span>` : ""}
-            ${gh.usedGhAuth ? `<span class="ver-tag">gh 认证</span>` : ""}
-            ${topicsHtml}
-          </div>
+          <span class="reason-pill" title="${escapeHtml(repoInfo)}">${escapeHtml(repo.matchReason)}</span>
         </div>
         ${candHtml}
         ${readmeSection}
       `;
     } else {
-      const msg =
-        gh?.message ?? "尚未获取到该 Skill 的 GitHub 信息，点击右上角「刷新 GitHub」或直接浏览器搜索。";
-      const searchUrl =
-        gh?.searchUrl ??
-        `https://github.com/search?q=${encodeURIComponent(skill.slug + " skill")}&type=repositories`;
+      const msg = gh?.message ?? "未找到 GitHub 仓库";
       bodyHtml = `
         ${bindRowHtml}
         <div class="status-box">
           <p>${escapeHtml(msg)}</p>
-          <div class="status-actions">
-            <button class="mini-btn primary" data-external-url="${escapeHtml(searchUrl)}">在浏览器去 GitHub 搜索</button>
-            <button class="mini-btn" id="btn-retry-gh">重新检索</button>
-            <button class="mini-btn" id="btn-open-bind-inline">手动绑定 GitHub 仓库</button>
-          </div>
+          <span>本地 SKILL.md</span>
         </div>
-        <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:8px">以下为本地 SKILL.md 兜底说明：</div>
         ${renderMarkdownWithTranslationBanner(
           `local:${skill.id}:${skill.localMarkdown.length}`,
           skill.localMarkdown,
@@ -1026,29 +983,31 @@ function renderDetailHtml(skill: SkillEntry | null): string {
 
   const topTranslateBtn = docIsEnglish
     ? `<button class="mini-btn primary" id="btn-top-doc-lang">${
-        docTranslated ? (state.showOriginalDoc ? "🌐 看中文" : "🌐 看原文") : "🌐 翻译中文"
+        docTranslated ? (state.showOriginalDoc ? "中文" : "原文") : "翻译"
       }</button>`
     : "";
 
   return `
     <div class="detail-header">
       <div class="detail-title-row">
-        <div class="detail-title">${escapeHtml(skill.name)}</div>
-        <div class="detail-slug">${escapeHtml(skill.slug)}${skill.version ? ` · v${escapeHtml(skill.version)}` : ""}</div>
+        <div class="detail-title" title="${escapeHtml(skill.slug)}">${escapeHtml(skill.name)}</div>
+        ${skill.version ? `<div class="detail-slug">v${escapeHtml(skill.version)}</div>` : ""}
       </div>
-      <div class="detail-summary">${escapeHtml(summaryText)}${summaryToggleHtml}</div>
+      <div class="detail-summary">${renderSummaryHtml(skill)}</div>
       <div class="install-pills">${installPills}</div>
     </div>
 
     <div class="detail-tabs">
       <div class="tab-group">
-        <button class="tab-btn ${state.activeTab === "github" ? "active" : ""}" data-tab="github">GitHub 详细注解</button>
-        <button class="tab-btn ${state.activeTab === "local" ? "active" : ""}" data-tab="local">本地 SKILL.md (${skill.installs.length})</button>
+        <button class="tab-btn ${state.activeTab === "github" ? "active" : ""}" data-tab="github">GitHub</button>
+        <button class="tab-btn ${state.activeTab === "local" ? "active" : ""}" data-tab="local">SKILL.md (${skill.installs.length})</button>
       </div>
       <div class="tab-actions">
         ${topTranslateBtn}
-        <button class="mini-btn" id="btn-toggle-bind" title="手动指定此 Skill 对应的 GitHub 仓库">绑定仓库</button>
-        <button class="mini-btn" id="btn-refresh-gh" title="跳过缓存重新从 GitHub 获取">刷新</button>
+        ${state.activeTab === "github" ? `
+          <button class="mini-btn" id="btn-toggle-bind" title="指定 GitHub 仓库">绑定仓库</button>
+          <button class="quiet-btn" id="btn-refresh-gh" aria-label="刷新 GitHub" title="刷新 GitHub">${icon("refresh",14)}</button>
+        ` : ""}
       </div>
     </div>
 
@@ -1057,21 +1016,23 @@ function renderDetailHtml(skill: SkillEntry | null): string {
     </div>
 
     <div class="reuse-bar">
-      ${
-        gh?.primary
-          ? `
-            <button class="reuse-btn accent" id="btn-open-gh">↗ 打开 GitHub</button>
-            <button class="reuse-btn" id="btn-copy-gh-url">复制仓库链接</button>
-            <button class="reuse-btn" id="btn-copy-install">复制安装命令</button>
-          `
-          : `
-            <button class="reuse-btn accent" id="btn-search-gh-web">↗ 去 GitHub 搜索</button>
-          `
-      }
-      <button class="reuse-btn" id="btn-copy-prompt" title="复制一段包含 GitHub 链接和本地路径的提示词，直接发给其他 Agent">复制跨 Agent 提示词</button>
-      <button class="reuse-btn" id="btn-copy-md">复制 SKILL.md</button>
-      <button class="reuse-btn" id="btn-open-primary-dir">打开目录</button>
-      <button class="reuse-btn danger" id="btn-delete-skill" title="从所选 Agent 目录删除此 Skill">删除 Skill</button>
+      ${gh?.primary
+        ? `<button class="reuse-btn" id="btn-open-gh">${icon("external")}GitHub</button>`
+        : `<button class="reuse-btn" id="btn-search-gh-web">${icon("search")}GitHub</button>`}
+      <div class="copy-group">
+        <button class="reuse-btn" id="btn-copy-prompt" title="复制到对话中使用，不会安装 Skill">${icon("copy")}复制提示词</button>
+        <details class="copy-menu">
+          <summary class="reuse-btn" aria-label="更多复制选项" title="更多复制选项">${icon("down",14)}</summary>
+          <div class="copy-options">
+            <button id="btn-copy-md">复制 SKILL.md</button>
+            ${gh?.primary ? `<button id="btn-copy-gh-url">复制仓库链接</button>
+            <button id="btn-copy-install">复制安装命令</button>` : ""}
+          </div>
+        </details>
+      </div>
+      <button class="quiet-btn" id="btn-open-primary-dir" aria-label="打开目录" title="打开目录">${icon("folder",17)}</button>
+      <button class="quiet-btn" id="btn-delete-skill" aria-label="删除 Skill" title="删除 Skill">${icon("trash",17)}</button>
+      <button class="reuse-btn install-action" id="btn-install-agent">${icon("install",16)}安装到其他 Agent</button>
     </div>
   `;
 }
@@ -1080,7 +1041,7 @@ function renderSettingsModalHtml(): string {
   if (!state.showSettings) return "";
   const customDirsHtml =
     state.settings.customDirs.length === 0
-      ? `<div style="font-size:11.5px;color:var(--text-muted);margin-top:6px">暂未添加自定义目录（已自动扫描本机全部常见 Agent 目录）</div>`
+      ? ""
       : state.settings.customDirs
           .map(
             (d, idx) => `
@@ -1096,60 +1057,48 @@ function renderSettingsModalHtml(): string {
     <div class="modal-backdrop" id="settings-backdrop">
       <div class="modal-card">
         <div class="modal-title">
-          <span>灵动岛设置</span>
-          <button class="mini-btn" id="btn-close-settings">关闭</button>
+          <span>设置</span>
+          <button class="quiet-btn" id="btn-close-settings" aria-label="关闭" title="关闭">${icon("close",17)}</button>
         </div>
 
-        <div class="setting-row">
-          <div>
-            <div class="setting-label">自动将英文 Skill 简介与文档翻译为中文</div>
-            <div class="setting-sub">默认内置免费必应 + MyMemory 翻译引擎，译文自动本地缓存</div>
-          </div>
+        <label class="setting-row">
+          <span>自动翻译英文简介与文档<span class="setting-sub">翻译时会将文本发送给翻译服务</span></span>
           <input type="checkbox" id="chk-auto-zh" ${state.settings.autoTranslateZh ? "checked" : ""} />
-        </div>
-
-        <div class="setting-row">
-          <div>
-            <div class="setting-label">悬停顶部胶囊自动展开</div>
-            <div class="setting-sub">鼠标移到顶部胶囊停留 0.2 秒自动展开面板</div>
-          </div>
+        </label>
+        <label class="setting-row">
+          悬停展开
           <input type="checkbox" id="chk-hover-expand" ${state.settings.hoverExpand ? "checked" : ""} />
-        </div>
-
-        <div class="setting-row">
-          <div>
-            <div class="setting-label">钉住展开面板</div>
-            <div class="setting-sub">点击面板外部时不自动收起（方便对照复制到其他 Agent）</div>
-          </div>
+        </label>
+        <label class="setting-row">
+          保持展开
           <input type="checkbox" id="chk-pinned" ${state.settings.pinned ? "checked" : ""} />
-        </div>
+        </label>
 
-        <div style="padding:10px 0;border-bottom:1px solid var(--border-subtle)">
-          <div class="setting-label">自定义 AI 翻译接口（可选，留空即用内置免费翻译）</div>
-          <div class="setting-sub">兼容 OpenAI 格式，填了则优先用大模型翻译技术文档</div>
+        <details class="setting-fold" ${state.settings.aiApiBase ? "open" : ""}>
+          <summary>自定义翻译接口</summary>
           <div class="ai-fields">
-            <input id="input-ai-base" class="bind-input" placeholder="API Base URL（如 https://api.openai.com/v1）" value="${escapeHtml(state.settings.aiApiBase)}" />
+            <input id="input-ai-base" class="bind-input" placeholder="API Base URL（兼容 OpenAI）" value="${escapeHtml(state.settings.aiApiBase)}" />
             <input id="input-ai-key" class="bind-input" type="password" placeholder="API Key（仅保存在本机配置文件）" value="${escapeHtml(state.settings.aiApiKey)}" />
             <div style="display:flex;gap:6px">
-              <input id="input-ai-model" class="bind-input" placeholder="模型名（如 gpt-4o-mini / deepseek-chat）" value="${escapeHtml(state.settings.aiModel)}" />
+              <input id="input-ai-model" class="bind-input" placeholder="模型名称" value="${escapeHtml(state.settings.aiModel)}" />
               <button class="mini-btn primary" id="btn-save-ai">保存</button>
             </div>
           </div>
-        </div>
+        </details>
 
-        <div style="padding:10px 0;border-bottom:1px solid var(--border-subtle)">
-          <div class="setting-label" style="margin-bottom:6px">自定义额外 Skill 扫描目录</div>
+        <details class="setting-fold" ${state.settings.customDirs.length ? "open" : ""}>
+          <summary>额外扫描目录</summary>
           <div style="display:flex;gap:6px">
             <input id="input-custom-dir" class="bind-input" placeholder="例如 D:\\my-agent\\skills" />
             <button class="mini-btn primary" id="btn-add-dir">添加</button>
           </div>
           <div class="custom-dirs-list">${customDirsHtml}</div>
-        </div>
+        </details>
 
         <div style="padding-top:12px;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between">
           <div style="display:flex;gap:6px">
-            <button class="mini-btn" id="btn-reset-pos">居中胶囊位置</button>
-            <button class="mini-btn" id="btn-open-cache">打开缓存目录</button>
+            <button class="mini-btn" id="btn-reset-pos">胶囊居中</button>
+            <button class="mini-btn" id="btn-open-cache">缓存目录</button>
           </div>
           <button class="mini-btn" id="btn-quit-app" style="color:var(--danger);border-color:rgba(248,113,113,0.35)">退出灵动岛</button>
         </div>
@@ -1161,18 +1110,11 @@ function renderSettingsModalHtml(): string {
 function updateDetailSummaryInPlace(skill: SkillEntry) {
   const summaryEl = document.querySelector<HTMLElement>("#detail-pane .detail-summary");
   if (!summaryEl) return;
-  const summaryText =
-    skill.descriptionZh && !state.showOriginalSummary
-      ? skill.descriptionZh
-      : skill.description;
-  const summaryToggleHtml = skill.needsTranslation
-    ? skill.descriptionZh
-      ? `<button class="summary-orig-toggle" id="btn-toggle-summary-lang">${
-          state.showOriginalSummary ? "[看中文]" : "[看英文原文]"
-        }</button>`
-      : `<button class="summary-orig-toggle" id="btn-translate-summary-now">[翻译简介]</button>`
-    : "";
-  summaryEl.innerHTML = `${escapeHtml(summaryText)}${summaryToggleHtml}`;
+  summaryEl.innerHTML = renderSummaryHtml(skill);
+  bindSummaryEvents(skill);
+}
+
+function bindSummaryEvents(skill: SkillEntry) {
   document.getElementById("btn-toggle-summary-lang")?.addEventListener("click", () => {
     state.showOriginalSummary = !state.showOriginalSummary;
     updateDetailSummaryInPlace(skill);
@@ -1221,14 +1163,7 @@ function bindDetailEvents(selected: SkillEntry | null) {
     });
   });
 
-  document.getElementById("btn-toggle-summary-lang")?.addEventListener("click", () => {
-    state.showOriginalSummary = !state.showOriginalSummary;
-    updateDetailSummaryInPlace(selected);
-  });
-
-  document.getElementById("btn-translate-summary-now")?.addEventListener("click", () => {
-    translateSkillSummary(selected, true);
-  });
+  bindSummaryEvents(selected);
 
   const handleToggleOrTranslateDoc = () => {
     const doc = getCurrentDocInfo(selected);
@@ -1242,7 +1177,6 @@ function bindDetailEvents(selected: SkillEntry | null) {
     }
   };
 
-  document.getElementById("btn-toggle-doc-lang")?.addEventListener("click", handleToggleOrTranslateDoc);
   document.getElementById("btn-top-doc-lang")?.addEventListener("click", handleToggleOrTranslateDoc);
   document.getElementById("btn-translate-doc-now")?.addEventListener("click", () => {
     const doc = getCurrentDocInfo(selected);
@@ -1302,11 +1236,6 @@ function bindDetailEvents(selected: SkillEntry | null) {
     if (inp) inp.focus();
   });
 
-  document.getElementById("btn-open-bind-inline")?.addEventListener("click", () => {
-    state.showBindInput = true;
-    renderDetailOnly();
-  });
-
   document.getElementById("btn-confirm-bind")?.addEventListener("click", () => {
     const inp = document.getElementById("bind-repo-input") as HTMLInputElement | null;
     if (inp) handleBindRepo(selected.id, inp.value);
@@ -1325,10 +1254,6 @@ function bindDetailEvents(selected: SkillEntry | null) {
 
   document.getElementById("btn-refresh-gh")?.addEventListener("click", () => {
     state.activeTab = "github";
-    ensureGithubLoaded(selected.id, true);
-  });
-
-  document.getElementById("btn-retry-gh")?.addEventListener("click", () => {
     ensureGithubLoaded(selected.id, true);
   });
 
@@ -1352,7 +1277,7 @@ function bindDetailEvents(selected: SkillEntry | null) {
   });
 
   document.getElementById("btn-copy-prompt")?.addEventListener("click", () => {
-    copyText(buildCrossAgentPrompt(selected, gh), "跨 Agent 提示词");
+    copyText(buildCrossAgentPrompt(selected, gh), "提示词");
   });
 
   document.getElementById("btn-copy-md")?.addEventListener("click", () => {
@@ -1361,6 +1286,20 @@ function bindDetailEvents(selected: SkillEntry | null) {
 
   document.getElementById("btn-open-primary-dir")?.addEventListener("click", () => {
     openLocalFolder(selected.primaryPath);
+  });
+
+  document.querySelector("#detail-pane > .reuse-bar #btn-install-agent")?.addEventListener("click", () => {
+    if (state.scanning || state.deleting || state.showSettings || state.deleteModalSkillId) return;
+    const first = selected.installs.find(i => i.agent === state.selectedAgent) ??
+      selected.installs.find(i => state.selectedAgent === "Codex" && i.agentKey === "agents") ??
+      selected.installs.find(i => i.dirPath === selected.primaryPath) ?? selected.installs[0];
+    openInstallDialog(selected, first, escapeHtml, (report) => {
+      state.report = report;
+      if (!state.expanded) return renderPill();
+      syncHeaderUi();
+      syncFilterBar({ preserveScroll: true });
+      updateListAndDetailOnly();
+    });
   });
 
   document.getElementById("btn-delete-skill")?.addEventListener("click", () => {
@@ -1380,7 +1319,7 @@ function isBuiltinInstall(inst: SkillEntry["installs"][number]) {
 }
 
 function openDeleteModal(skill: SkillEntry, presetPaths?: string[]) {
-  if (state.deleting || state.scanning || state.deleteModalSkillId) return;
+  if (state.deleting || state.scanning || state.deleteModalSkillId || installDialogActive()) return;
   state.deleteModalSkillId = skill.id;
   state.deleteMoveToTrash = true;
   const single = skill.installs.length === 1 ? skill.installs[0] : null;
@@ -1439,7 +1378,7 @@ function renderDeleteModalHtml(): string {
       <div class="modal-card delete-modal-card" role="dialog" aria-modal="true" aria-label="删除 Skill">
         <div class="modal-title">
           <span>删除 Skill · ${escapeHtml(skill.name)}</span>
-          <button class="mini-btn" id="btn-close-delete" ${state.deleting ? "disabled" : ""}>取消</button>
+          <button class="quiet-btn" id="btn-close-delete" aria-label="关闭" title="关闭" ${state.deleting ? "disabled" : ""}>${icon("close",17)}</button>
         </div>
 
         <div class="delete-sub">删除文件夹会一并移除其中的全部文件。${linkedPaths.size ? "如需保留共享源目录，请只勾选链接。" : ""}</div>
@@ -1448,7 +1387,7 @@ function renderDeleteModalHtml(): string {
           skill.installs.length > 1
             ? `
               <div class="delete-toolbar">
-                <span style="font-size:11.5px;color:var(--text-secondary)">已选 ${selectedCount} / ${skill.installs.length} 处</span>
+                <span style="font-size:11.5px;color:var(--text-secondary)">安装位置 (${skill.installs.length})</span>
                 <button class="mini-btn" id="btn-delete-toggle-all" ${state.deleting ? "disabled" : ""}>${allChecked ? "取消全选" : "全选"}</button>
               </div>
             `
@@ -1462,10 +1401,10 @@ function renderDeleteModalHtml(): string {
         <label class="delete-trash-row">
           <input type="checkbox" id="chk-delete-trash" ${state.deleteMoveToTrash && !onlyLinks ? "checked" : ""} ${state.deleting || onlyLinks ? "disabled" : ""} />
           <div>
-            <div class="setting-label">${onlyLinks ? "仅移除链接，保留源目录" : "将文件夹移入系统回收站（推荐）"}</div>
+            <div class="setting-label">${onlyLinks ? "仅移除链接，保留源目录" : "移入回收站"}</div>
             <div class="setting-sub">${!onlyLinks && !state.deleteMoveToTrash
-              ? '<strong class="delete-warning">文件夹将永久删除，无法从回收站还原。</strong>'
-              : onlyLinks ? "" : "取消勾选将永久删除文件夹。"}${skill.installs.some(i => i.isLink) ? "链接会直接移除，不进入回收站。" : ""}</div>
+              ? '<strong class="delete-warning">永久删除，无法从回收站还原。</strong>'
+              : ""}${skill.installs.some(i => i.isLink) ? "链接会直接移除，不进入回收站。" : ""}</div>
           </div>
         </label>
 
@@ -1578,7 +1517,7 @@ async function executeDeleteSkill(skill: SkillEntry) {
     // If the active agent filter no longer has any skills, fall back to ALL
     if (
       state.selectedAgent !== "ALL" &&
-      !res.report.agentStats.some((a) => a.agent === state.selectedAgent)
+      !res.report.skills.some((s) => matchesAgent(s, state.selectedAgent))
     ) {
       state.selectedAgent = "ALL";
     }
@@ -1627,17 +1566,26 @@ async function executeDeleteSkill(skill: SkillEntry) {
   }
 }
 
+function matchesAgent(skill: SkillEntry, agent: string): boolean {
+  return skill.agents.includes(agent) || (agent === "Codex" && skill.agents.includes("Agents"));
+}
+
 function renderFilterChipsHtml(): string {
   const totalUnique = state.report?.totalUnique ?? 0;
+  const stats = [...(state.report?.agentStats ?? [])];
+  const codexCount = state.report?.skills.filter(s => matchesAgent(s, "Codex")).length ?? 0;
+  if (codexCount && !stats.some(st => st.agent === "Codex")) {
+    stats.push({agent: "Codex", count: codexCount, rootDirs: []});
+  }
   return [
     `<button class="filter-chip ${state.selectedAgent === "ALL" ? "active" : ""}" data-agent="ALL">全部 (${totalUnique})</button>`,
-    ...(state.report?.agentStats ?? []).map((st) => {
+    ...stats.map((st) => {
       const c = getAgentColor(st.agent);
       const act = state.selectedAgent === st.agent ? "active" : "";
       return `
-        <button class="filter-chip ${act}" data-agent="${escapeHtml(st.agent)}">
+        <button class="filter-chip ${act}" data-agent="${escapeHtml(st.agent)}" ${st.agent === "Codex" ? 'title="含 Agents 共享目录，按 Skill 去重。是否加载以 Codex 为准。"' : ""}>
           <span class="chip-dot" style="background:${c.dot}"></span>
-          <span>${escapeHtml(st.agent)} (${st.count})</span>
+          <span>${escapeHtml(st.agent)} (${st.agent === "Codex" ? codexCount : st.count})</span>
         </button>
       `;
     }),
@@ -1725,9 +1673,7 @@ function mountPanel(playEnterAnim = false) {
 
   const batchLabel = state.batchTranslating
     ? `译 ${state.batchDone}/${state.batchTotal}`
-    : untranslatedCount > 0
-      ? `译 全部(${untranslatedCount})`
-      : "译 已全中";
+    : `翻译 (${untranslatedCount})`;
 
   rootEl.innerHTML = `
     <div class="island-panel ${playEnterAnim ? "panel-enter" : ""}">
@@ -1739,25 +1685,23 @@ function mountPanel(playEnterAnim = false) {
         </div>
 
         <div class="search-wrap">
-          <span class="search-icon">⌕</span>
-          <input id="search-input" class="search-input" placeholder="搜中/英文名称、用途、Agent 或 GitHub..." value="${escapeHtml(state.searchQuery)}" />
+          <span class="search-icon">${icon("search",14)}</span>
+          <input id="search-input" class="search-input" placeholder="搜索 Skill、用途或 Agent" aria-label="搜索 Skill、用途、Agent 或 GitHub" value="${escapeHtml(state.searchQuery)}" />
           <button class="search-clear" id="btn-clear-search" ${state.searchQuery ? "" : "hidden"}>×</button>
         </div>
 
         <div class="header-actions">
-          <button class="icon-btn ${state.batchTranslating || untranslatedCount === 0 ? "active" : ""}" id="btn-batch-translate" title="${
+          <button class="icon-btn ${state.batchTranslating ? "active" : ""}" id="btn-batch-translate" ${!state.batchTranslating && !untranslatedCount ? "hidden" : ""} title="${
             untranslatedCount > 0 ? `一键翻译剩余 ${untranslatedCount} 个英文 Skill 简介并永久缓存` : "全部英文简介均已缓存中文"
           }">${batchLabel}</button>
           <button class="icon-btn ${state.settings.pinned ? "active" : ""}" id="btn-pin" title="${
             state.settings.pinned ? "已钉住（点击取消）" : "钉住面板防止点击外部收起"
-          }">📌</button>
+          }" aria-label="钉住面板">${icon("pin",16)}</button>
           <button class="icon-btn ${state.scanning ? "spinning" : ""}" id="btn-rescan" title="重新扫描本机 Skills">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>
-            </svg>
+            ${icon("refresh")}
           </button>
-          <button class="icon-btn ${state.showSettings ? "active" : ""}" id="btn-settings" title="设置">⚙</button>
-          <button class="icon-btn" id="btn-collapse" title="收起为灵动岛胶囊 (Esc)">—</button>
+          <button class="icon-btn ${state.showSettings ? "active" : ""}" id="btn-settings" title="设置" aria-label="设置">${icon("sliders",16)}</button>
+          <button class="icon-btn" id="btn-collapse" title="收起 (Esc)" aria-label="收起">${icon("minus",16)}</button>
         </div>
       </div>
 
@@ -1931,7 +1875,7 @@ function bindSettingsEvents() {
   document.getElementById("chk-auto-zh")?.addEventListener("change", async (e) => {
     state.settings.autoTranslateZh = (e.target as HTMLInputElement).checked;
     await invoke("save_settings", { settings: state.settings });
-    showToast(state.settings.autoTranslateZh ? "已开启自动中文翻译" : "已关闭自动翻译（仍可手动点击翻译）");
+    showToast(state.settings.autoTranslateZh ? "已开启自动中文翻译" : "已关闭自动翻译");
     if (state.settings.autoTranslateZh) {
       const sel = getSelectedSkill(getFilteredSkills());
       if (sel) triggerAutoTranslateForCurrentSkill(sel);
@@ -2010,8 +1954,25 @@ async function init() {
     runScan(true);
   });
 
+  const openCopyMenu = () => document.querySelector<HTMLDetailsElement>(".reuse-bar .copy-menu[open]");
+  document.addEventListener("click", (e) => {
+    const menu = openCopyMenu();
+    if (menu && !menu.querySelector("summary")?.contains(e.target as Node)) menu.open = false;
+  });
+  document.addEventListener("focusin", (e) => {
+    const menu = openCopyMenu();
+    if (menu && !menu.contains(e.target as Node)) menu.open = false;
+  });
   window.addEventListener("keydown", (e) => {
-    if (!state.expanded) return;
+    if (!state.expanded || installDialogActive()) return;
+    const menu = openCopyMenu();
+    if (menu) {
+      if (e.key === "Escape") {
+        menu.open = false;
+        menu.querySelector("summary")?.focus();
+      }
+      return;
+    }
     if (e.key === "Escape") {
       if (state.deleteModalSkillId) {
         closeDeleteModal();

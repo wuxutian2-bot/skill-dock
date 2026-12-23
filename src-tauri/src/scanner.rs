@@ -32,6 +32,36 @@ pub struct ParsedSkillMd {
     pub body: String,
 }
 
+pub(crate) fn known_roots(home: &Path) -> Vec<ScanRoot> {
+    let known: &[(&str, &str, &[&str])] = &[
+        ("Agents", "agents", &[".agents", "skills"]),
+        ("Claude", "claude", &[".claude", "skills"]),
+        ("Codex", "codex", &[".codex", "skills"]),
+        ("Antigravity", "antigravity", &[".gemini", "antigravity", "skills"]),
+        (
+            "Antigravity 内置",
+            "antigravity-builtin",
+            &[".gemini", "antigravity", "builtin", "skills"],
+        ),
+        ("Qoder", "qoder", &[".qoder", "skills"]),
+        ("CC-Switch", "cc-switch", &[".cc-switch", "skills"]),
+        ("Cursor", "cursor", &[".cursor", "skills"]),
+        ("OpenClaw", "openclaw", &[".openclaw", "skills"]),
+        ("OpenCode", "opencode", &[".opencode", "skills"]),
+        ("Trae", "trae", &[".trae", "skills"]),
+        ("Windsurf", "windsurf", &[".windsurf", "skills"]),
+        ("Croli", "croli", &[".croli", "skills"]),
+        ("DSH", "dsh", &[".dsh", "skills"]),
+        ("Grok", "grok", &[".grok", "skills"]),
+        ("WorkBuddy", "workbuddy", &[".workbuddy-ai", "skills"]),
+    ];
+    known.iter().map(|&(agent, key, parts)| ScanRoot {
+        agent: agent.into(),
+        agent_key: key.into(),
+        path: parts.iter().fold(home.to_owned(), |dir, part| dir.join(part)),
+    }).collect()
+}
+
 pub fn discover_scan_roots(custom_dirs: &[String]) -> Vec<ScanRoot> {
     let mut roots: Vec<ScanRoot> = Vec::new();
     let mut seen_paths: BTreeSet<String> = BTreeSet::new();
@@ -51,35 +81,8 @@ pub fn discover_scan_roots(custom_dirs: &[String]) -> Vec<ScanRoot> {
     };
 
     if let Some(home) = dirs::home_dir() {
-        let known: &[(&str, &str, &[&str])] = &[
-            ("Agents", "agents", &[".agents", "skills"]),
-            ("Claude", "claude", &[".claude", "skills"]),
-            ("Codex", "codex", &[".codex", "skills"]),
-            ("Antigravity", "antigravity", &[".gemini", "antigravity", "skills"]),
-            (
-                "Antigravity 内置",
-                "antigravity-builtin",
-                &[".gemini", "antigravity", "builtin", "skills"],
-            ),
-            ("Qoder", "qoder", &[".qoder", "skills"]),
-            ("CC-Switch", "cc-switch", &[".cc-switch", "skills"]),
-            ("Cursor", "cursor", &[".cursor", "skills"]),
-            ("OpenClaw", "openclaw", &[".openclaw", "skills"]),
-            ("OpenCode", "opencode", &[".opencode", "skills"]),
-            ("Trae", "trae", &[".trae", "skills"]),
-            ("Windsurf", "windsurf", &[".windsurf", "skills"]),
-            ("Croli", "croli", &[".croli", "skills"]),
-            ("DSH", "dsh", &[".dsh", "skills"]),
-            ("Grok", "grok", &[".grok", "skills"]),
-            ("WorkBuddy", "workbuddy", &[".workbuddy-ai", "skills"]),
-        ];
-
-        for (agent, key, parts) in known {
-            let mut p = home.clone();
-            for part in *parts {
-                p.push(part);
-            }
-            push_root(agent, key, p);
+        for root in known_roots(&home) {
+            push_root(&root.agent, &root.agent_key, root.path);
         }
 
         // Antigravity plugins: ~/.gemini/config/plugins/<plugin>/skills
@@ -373,7 +376,7 @@ fn collect_skill_dirs(dir: &Path, depth: usize, max_depth: usize) -> Vec<PathBuf
             continue;
         }
         let fname = entry.file_name().to_string_lossy().to_string();
-        if fname == "node_modules" || fname == ".git" || fname == "target" || fname == "__pycache__" {
+        if fname.starts_with(".skill-island-tmp-") || fname == "node_modules" || fname == ".git" || fname == "target" || fname == "__pycache__" {
             continue;
         }
         if path.join("SKILL.md").is_file() {

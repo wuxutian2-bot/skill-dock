@@ -35,7 +35,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Test installer build failed.' }
     $setup = Join-Path $target "bundle\nsis\SkillIsland_$($version)_x64-setup.exe"
     $portable = Join-Path $work "$baseName-Portable.exe"
-    Copy-Item -LiteralPath 'SkillIsland.exe' -Destination $portable -Force
+    Copy-Item -LiteralPath 'src-tauri\target\release\skill-island.exe' -Destination $portable -Force
     & $signTool.FullName sign /s My /sha1 $cert.Thumbprint /fd SHA256 /d 'SkillIsland Test Only' $portable
     if ($LASTEXITCODE -ne 0) { throw 'Portable signing failed.' }
     $artifacts = [ordered]@{
