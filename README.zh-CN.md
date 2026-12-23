@@ -1,0 +1,91 @@
+# Skill 灵动岛 (`SkillIsland`)
+
+[English](./README.md) | **简体中文**
+
+一个轻量级（~6 MB 单文件便携版）Windows 桌面「灵动岛」工具，双击即用，帮你随时看清本机所有 AI Agent 已安装的 Skills、每个 Skill 的用途，并**优先从 GitHub 拉取原仓库与详细 README 注解**，方便一键复制到其他 Agent 使用或本地跨 Agent 安装。
+
+## 下载与快速使用
+
+前往 [GitHub Releases](https://github.com/wuxutian2-bot/skill-dock/releases) 下载最新版本（当前提供 Windows 10 / 11 x64 安装版与便携版）：
+
+- **安装版（推荐）**：`SkillIsland-1.1.1-Windows-x64-Test-Setup.exe`（本地通过 `npm run package:windows` 构建为 `SkillIsland-1.1.1-Windows-x64-Setup.exe`）。双击后按中文向导安装，完成后从开始菜单打开 SkillIsland；卸载时在 Windows「设置 → 应用」中选择 SkillIsland。
+  - 安装程序会检测 x64 的 Visual C++ 运行库和 Microsoft Edge WebView2。已满足要求的组件会跳过；缺少组件时，安装程序会通过 Windows PowerShell 从微软下载，验证微软签名和文件名，再自动安装并重新检测。请保持联网，系统可能会要求管理员授权。
+  - 安装失败时可按提示重试，或先手动安装 [Visual C++ x64](https://aka.ms/vc14/vc_redist.x64.exe) 和 [WebView2 Runtime](https://developer.microsoft.com/zh-cn/microsoft-edge/webview2/) 再运行安装包。
+- **便携版**：`SkillIsland-1.1.1-Windows-x64-Test-Portable.exe`（本地单文件构建为 `SkillIsland.exe`）。无需安装，双击即用，但需要电脑上已有上述运行库。安装版和便携版共用当前用户的配置和缓存（`%LOCALAPPDATA%\SkillIsland\`）。
+
+> **自签名测试版说明**：当前 GitHub Releases 中的安装版与便携版均为**自签名测试版**（签名主体：`CN=SkillIsland Test Only`）。在其他电脑上运行时，Windows 可能提示证书链不受信任或触发 Microsoft Defender SmartScreen 警告，属于正常现象；建议下载后核对 Release 页面附带的 SHA-256 校验值。
+
+### 交互与快捷键
+
+- **顶部灵动岛胶囊**：启动后停靠屏幕顶部中央，显示本机去重后的 Skill 数量；窗口紧贴胶囊尺寸，不遮挡其他软件点击。按住左侧小圆点可横向拖动位置。
+- **`Alt + S`** 或 **点击胶囊**：平滑展开 / 收起灵动岛面板（可在「设置」中开启鼠标悬停自动展开）。
+- **`Esc`** 或 **点击窗口外部**：自动收起回顶部胶囊（点击右上角 `📌` 钉住后失焦不会收起）。
+- **上下方向键 `↑` / `↓`**：快速切换 Skill 查看详情。
+- **系统托盘右键菜单**：展开/收起、重新扫描、居中位置、打开缓存目录、退出。
+
+## 核心功能
+
+1. **多 Agent 自动扫描、筛选与搜索**：自动发现 `.agents`、`.claude`、`.codex`、`.qoder`、`.cc-switch`、`.gemini/antigravity`、`builtin`、`plugins`、`.cursor`、`.croli` 等 10+ 目录及自定义目录；解析 `SKILL.md` 与 `_meta.json`，识别软链接/Junction，并将多端重复安装的 Skill 自动合并展示；支持按 Agent 筛选、关键词实时搜索以及 Markdown 详情预览。
+2. **优先 GitHub 溯源与详细注解**：
+   - 自动复用本机 `gh` 登录态（仅内存中读取，不落盘）并自动适配 Windows 系统代理。
+   - 依次从缓存 → 本地 `.git/config` & `SKILL.md` 内显式链接 → GitHub 智能检索（结合名称、Agent/Skill 生态相关性与 Stars 打分）获取仓库信息与完整 Markdown README。
+   - 支持一键切换 Top 候选仓库或手动输入 `owner/repo` / URL 永久绑定。
+   - 缓存保存在 `%LOCALAPPDATA%\SkillIsland\store.json`。
+3. **内置自动中文翻译 + 永久缓存**：
+   - 无需配置 API Key，内置必应翻译 + MyMemory 直连双引擎兜底，打开面板自动将英文 Skill 简介、GitHub 仓库简介与详细 README / 本地 `SKILL.md` 翻译成简体中文并本地缓存。
+   - 翻译 Markdown 时自动保护代码块、终端命令和链接原样不被破坏；支持顶栏 **翻译** 一键翻译所有英文简介，详情页随时点击 **原文 / 中文** 秒切。
+   - 也支持在「设置」中填入自定义 OpenAI 兼容 API（如 DeepSeek / GPT）以获得大模型级技术文档翻译。
+4. **跨 Agent 复用**：用「复制提示词」让另一个对话参考本机文档。旁边的下拉箭头可复制 `SKILL.md`，匹配仓库后也能复制仓库链接和安装命令。需要持久安装时，点击「安装到其他 Agent」。安装直接读取本机文件，无需访问 GitHub 或执行安装命令。
+
+## 安装到其他 Agent
+
+1. 选择带有标准 `SKILL.md` 的 Skill。点击「安装到其他 Agent」，核对来源路径和版本。
+2. 勾选一个或多个目标。点击右上角「路径」查看来源和目标的完整路径。「新建目录」表示对应目录还不存在，灵动岛不会安装 Agent 本身。已有同名 Skill 或同名目录时不会覆盖。
+3. 推荐用「独立复制」保留一份可独立维护的副本。选「共享链接」会创建指向源目录的目录联接，修改会同步，移动或删除来源会使链接失效。
+4. 确认后，灵动岛逐个写入并重新扫描。完成页可以直接打开新目录。请在目标 Agent 的新会话中查找 Skill，必要时重启目标 Agent。
+
+选择「Codex · Agents 共享」会写入 [Codex 用户级目录](https://developers.openai.com/codex/skills/) `%USERPROFILE%\.agents\skills`。其他读取该目录的 Agent 也可发现这些文件。Codex 筛选会合并该目录与 `.codex\skills` 的结果并去重，数字仅代表灵动岛扫描到的 Skill。
+
+例如，将 Antigravity 的 `agy-customizations` 安装到 Codex，得到的是定制指南和配套文档。原生插件、界面、工具权限、Hooks 和 MCP 服务不会自动迁移。Python、Node.js 等运行环境和依赖需自行配置。
+
+只安装可信来源。复制时跳过常见的本地凭据文件、版本库、虚拟环境和依赖目录，无法识别所有写在正文或脚本里的敏感内容。共享链接直接暴露整个来源目录，检测到常见敏感配置文件时会禁用链接。安装过程不会运行 Skill 附带的脚本。
+
+## 删除 Skill
+
+在「SKILL.md」里点击某个安装位置旁的「删除」，只会预选该位置。底部的垃圾桶按钮可以批量操作，多处安装或单个内置 Skill 默认不勾选。按 `Esc` 可以取消。
+
+每次打开确认框，普通文件夹默认移入 Windows 回收站。取消勾选后，确认按钮会显示「永久删除」。两种方式都会处理整个文件夹及其中的文件。软链接和目录联接只移除链接本身，链接不进入回收站。
+
+如需保留共享源目录，只勾选要移除的链接。程序会阻止删除仍被其他已扫描安装使用的源目录。扫描范围以外的引用无法自动检查。
+
+## 本地开发与重新打包
+
+```powershell
+# 前端构建
+npm install
+npm run build
+
+# 在 Windows x64 上生成安装包和 SHA-256 校验文件，输出至 release/<版本号>/
+npm run package:windows
+
+# 运行 Rust 单元测试
+cd src-tauri
+cargo test
+
+# 重新打包单文件便携 exe（输出在 src-tauri\target\release\skill-island.exe）
+cd ..
+npx tauri build --no-bundle
+```
+
+## 技术栈与目录结构
+
+- **技术栈**：Tauri 2 + Rust + TypeScript + Vite（Markdown 渲染使用 `marked` 与 `DOMPurify`）
+- **核心目录**：
+  - `src/`：前端界面、搜索筛选、Markdown 预览与跨 Agent 安装弹窗逻辑
+  - `src-tauri/src/`：Rust 后端（多 Agent 扫描、GitHub 检索、翻译缓存、跨 Agent 安装、安全删除、灵动岛窗口与系统托盘）
+  - `src-tauri/installer/`：Windows NSIS 运行库前置检测脚本
+  - `scripts/`：Windows 发布归档、SHA-256 校验与测试签名脚本
+
+## 开源协议
+
+本项目基于 [Apache License 2.0](./LICENSE) 开源。
