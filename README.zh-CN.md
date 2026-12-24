@@ -2,7 +2,7 @@
 
 [English](./README.md) | **简体中文**
 
-SkillIsland 是一个桌面灵动岛，可以查看本机 AI Agent 安装的 Skills、搜索文档、复制提示词，并在不同 Agent 之间安装或共享本地 Skill。这个分支提供 macOS 和 Ubuntu 测试版，保留 Windows 1.1.1 的界面。
+**SkillIsland**（*Skill 灵动岛*）是一个跨平台桌面「灵动岛」工具（支持 Windows、macOS 与 Ubuntu），可以查看本机 AI Agent 安装的 Skills、搜索文档、复制提示词，并在不同 Agent 之间安装或共享本地 Skill。在保留 Windows 1.1.1 界面的基础上，现已提供 macOS（Universal）与 Ubuntu 24.04（x86-64）测试版。
 
 ## 下载与快速使用
 
@@ -49,7 +49,7 @@ macOS 缓存位于 `~/Library/Application Support/SkillIsland/`，Ubuntu 默认�
    - 自动复用本机 `gh` 登录态（仅内存中读取，不落盘）并自动适配 Windows 系统代理。
    - 依次从缓存 → 本地 `.git/config` & `SKILL.md` 内显式链接 → GitHub 智能检索（结合名称、Agent/Skill 生态相关性与 Stars 打分）获取仓库信息与完整 Markdown README。
    - 支持一键切换 Top 候选仓库或手动输入 `owner/repo` / URL 永久绑定。
-   - 缓存保存在 `%LOCALAPPDATA%\SkillIsland\store.json`。
+   - 缓存保存在当前用户数据目录中（Windows 为 `%LOCALAPPDATA%\SkillIsland\store.json`，macOS 为 `~/Library/Application Support/SkillIsland/store.json`，Ubuntu 默认为 `~/.local/share/SkillIsland/store.json`）。
 3. **内置自动中文翻译 + 永久缓存**：
    - 无需配置 API Key，内置必应翻译 + MyMemory 直连双引擎兜底，打开面板自动将英文 Skill 简介、GitHub 仓库简介与详细 README / 本地 `SKILL.md` 翻译成简体中文并本地缓存。
    - 翻译 Markdown 时自动保护代码块、终端命令和链接原样不被破坏；支持顶栏 **翻译** 一键翻译所有英文简介，详情页随时点击 **原文 / 中文** 秒切。
@@ -60,10 +60,10 @@ macOS 缓存位于 `~/Library/Application Support/SkillIsland/`，Ubuntu 默认�
 
 1. 选择带有标准 `SKILL.md` 的 Skill。点击「安装到其他 Agent」，核对来源路径和版本。
 2. 勾选一个或多个目标。点击右上角「路径」查看来源和目标的完整路径。「新建目录」表示对应目录还不存在，灵动岛不会安装 Agent 本身。已有同名 Skill 或同名目录时不会覆盖。
-3. 推荐用「独立复制」保留一份可独立维护的副本。选「共享链接」会创建指向源目录的目录联接，修改会同步，移动或删除来源会使链接失效。
+3. 推荐用「独立复制」保留一份可独立维护的副本。选「共享链接」会创建指向源目录的目录联接（Windows）或符号链接（macOS / Ubuntu），修改会同步，移动或删除来源会使链接失效。
 4. 确认后，灵动岛逐个写入并重新扫描。完成页可以直接打开新目录。请在目标 Agent 的新会话中查找 Skill，必要时重启目标 Agent。
 
-选择「Codex · Agents 共享」会写入 [Codex 用户级目录](https://developers.openai.com/codex/skills/) `%USERPROFILE%\.agents\skills`。其他读取该目录的 Agent 也可发现这些文件。Codex 筛选会合并该目录与 `.codex\skills` 的结果并去重，数字仅代表灵动岛扫描到的 Skill。
+选择「Codex · Agents 共享」会写入 [Codex 用户级目录](https://developers.openai.com/codex/skills/)（Windows 为 `%USERPROFILE%\.agents\skills`，macOS / Ubuntu 为 `~/.agents/skills`）。其他读取该目录的 Agent 也可发现这些文件。Codex 筛选会合并该目录与 `.codex/skills` 的结果并去重，数字仅代表灵动岛扫描到的 Skill。
 
 例如，将 Antigravity 的 `agy-customizations` 安装到 Codex，得到的是定制指南和配套文档。原生插件、界面、工具权限、Hooks 和 MCP 服务不会自动迁移。Python、Node.js 等运行环境和依赖需自行配置。
 
@@ -114,10 +114,13 @@ npx tauri build --no-bundle
 
 - **技术栈**：Tauri 2 + Rust + TypeScript + Vite（Markdown 渲染使用 `marked` 与 `DOMPurify`）
 - **核心目录**：
+  - `.github/workflows/`：macOS Universal 与 Ubuntu 24.04 测试包 GitHub Actions 工作流
   - `src/`：前端界面、搜索筛选、Markdown 预览与跨 Agent 安装弹窗逻辑
   - `src-tauri/src/`：Rust 后端（多 Agent 扫描、GitHub 检索、翻译缓存、跨 Agent 安装、安全删除、灵动岛窗口与系统托盘）
   - `src-tauri/installer/`：Windows NSIS 运行库前置检测脚本
-  - `scripts/`：Windows 发布归档、SHA-256 校验与测试签名脚本
+  - `src-tauri/tauri*.conf.json`：Tauri 应用与多平台打包配置（Windows NSIS、macOS DMG、Ubuntu DEB）
+  - `scripts/`：跨平台发布归档（SHA-256）、Windows 测试签名与 Ubuntu 冒烟测试脚本
+  - `docs/`：设计笔记与方案文档
 
 ## 开源协议
 

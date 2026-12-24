@@ -2,7 +2,7 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-**SkillIsland** (*Skill 灵动岛*) is a desktop utility for discovering and managing AI agent skills. It scans local skills, looks up their GitHub documentation, and lets you reuse prompts or install skills across agents. This branch adds macOS and Ubuntu test builds to the Windows 1.1.1 interface.
+**SkillIsland** (*Skill 灵动岛*) is a cross-platform desktop **Dynamic Island** utility for discovering and managing AI agent skills across Windows, macOS, and Ubuntu. It scans local skills, looks up their GitHub documentation, and lets you reuse prompts or install skills across agents. Alongside Windows 1.1.1, it provides macOS (Universal) and Ubuntu 24.04 (x86-64) test builds with the same interface.
 
 > **Note**: The application UI and Windows NSIS setup wizard are currently in Simplified Chinese.
 
@@ -53,7 +53,7 @@ Download the latest Windows 10 / 11 x64 builds from [GitHub Releases](https://gi
    - Reuses your local `gh` CLI authentication in memory (never written to disk) and automatically respects Windows system proxy settings.
    - Resolves upstream repositories in priority order: local cache → `.git/config` and explicit GitHub links in `SKILL.md` → smart GitHub search ranked by skill name, agent/skill ecosystem relevance, and star count, then fetches repository metadata and the full Markdown README.
    - Switch between top candidate repositories in one click, or manually bind an `owner/repo` or GitHub URL permanently.
-   - Results are cached locally at `%LOCALAPPDATA%\SkillIsland\store.json`.
+   - Results are cached locally in the per-user data directory (`%LOCALAPPDATA%\SkillIsland\store.json` on Windows, `~/Library/Application Support/SkillIsland/store.json` on macOS, and `~/.local/share/SkillIsland/store.json` on Ubuntu).
 3. **Built-in Chinese Translation & Persistent Cache**:
    - Works out of the box without an API key using Bing Translate with MyMemory fallback to translate English skill summaries, GitHub repo descriptions, READMEs, and local `SKILL.md` files into Simplified Chinese, stored in a persistent local cache.
    - Preserves code blocks, shell commands, and links intact when translating Markdown; supports one-click batch translation of summaries from the top bar and instant **Original / Chinese** toggling in the detail view.
@@ -67,10 +67,10 @@ Download the latest Windows 10 / 11 x64 builds from [GitHub Releases](https://gi
 
 1. Select a skill that contains a standard `SKILL.md`, click **Install to Other Agents**, and verify the source path and version.
 2. Check one or more target agents. Click **Paths** in the top-right corner to inspect full source and destination paths. A **"New directory"** indicator means the target folder does not exist yet (SkillIsland does not install the agent itself). Existing skills or folders with the same name are never overwritten.
-3. Choose **Independent Copy** (recommended) to create an independently maintainable copy, or **Shared Link** to create an NTFS directory junction pointing to the source directory (edits stay in sync, while moving or deleting the source breaks the link).
+3. Choose **Independent Copy** (recommended) to create an independently maintainable copy, or **Shared Link** to create an NTFS directory junction (Windows) or symlink (macOS / Ubuntu) pointing to the source directory (edits stay in sync, while moving or deleting the source breaks the link).
 4. Confirm to install targets one by one and automatically trigger a rescan. Newly installed directories can be opened directly from the completion screen. Start a new session in the target agent (or restart it if needed) to discover the newly installed skill.
 
-Selecting **`Codex · Agents Shared`** writes to the [Codex user-level skills directory](https://developers.openai.com/codex/skills/) `%USERPROFILE%\.agents\skills`, which other agents reading that directory can also discover. Filtering by Codex merges `.agents\skills` and `.codex\skills` with deduplication; displayed counts reflect skills scanned by SkillIsland.
+Selecting **`Codex · Agents Shared`** writes to the [Codex user-level skills directory](https://developers.openai.com/codex/skills/) (`%USERPROFILE%\.agents\skills` on Windows, `~/.agents/skills` on macOS and Ubuntu), which other agents reading that directory can also discover. Filtering by Codex merges `.agents/skills` and `.codex/skills` with deduplication; displayed counts reflect skills scanned by SkillIsland.
 
 For example, installing Antigravity's `agy-customizations` into Codex copies the customization guide and companion documentation. Native plugins, UI components, tool permissions, hooks, and MCP servers are not migrated automatically, and external runtimes or dependencies (such as Python or Node.js) must be configured separately.
 
@@ -122,12 +122,13 @@ npx tauri build --no-bundle
 
 ```text
 .
+├── .github/workflows/       # GitHub Actions CI for macOS Universal & Ubuntu 24.04 test packages
 ├── src/                     # Frontend UI, search/filter, Markdown preview, cross-agent install modal
 ├── src-tauri/
 │   ├── src/                 # Rust backend: scanner, GitHub lookup, translation, install/deletion, island window & tray
 │   ├── installer/           # Windows NSIS prerequisite checks (VC++ x64 & WebView2 Runtime)
-│   └── tauri.conf.json      # Tauri app & Windows NSIS bundle configuration
-├── scripts/                 # Windows release staging (SHA-256) and local test-signing scripts
+│   └── tauri*.conf.json     # Tauri app & platform bundle configs (Windows NSIS, macOS DMG, Ubuntu DEB)
+├── scripts/                 # Cross-platform release staging (SHA-256), Windows test-signing & Ubuntu smoke test
 └── docs/                    # Design notes and plans
 ```
 

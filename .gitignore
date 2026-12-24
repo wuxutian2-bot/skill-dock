@@ -9,6 +9,13 @@ work/
 *.exe
 *.msi
 *.msix
+*.dmg
+*.pkg
+*.deb
+*.rpm
+*.AppImage
+*.app
+*.tar.gz
 *.zip
 *.7z
 *.mp4
