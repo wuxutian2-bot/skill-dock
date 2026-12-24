@@ -8,6 +8,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "package:windows": "tauri build --bundles nsis && node scripts/stage-windows.mjs",
+    "package:macos": "tauri build --ci --target universal-apple-darwin --bundles app && node scripts/stage-unix.mjs macos",
+    "package:ubuntu": "tauri build --ci --bundles deb && node scripts/stage-unix.mjs ubuntu",
     "preview": "vite preview",
     "tauri": "tauri"
   },

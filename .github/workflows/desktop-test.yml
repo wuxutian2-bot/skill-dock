@@ -1,0 +1,78 @@
+name: Desktop test packages
+
+on:
+  push:
+    branches: ["port/macos-ubuntu-1.1.1"]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: macos
+          - os: ubuntu-24.04
+            platform: ubuntu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Install Ubuntu dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev libssl-dev build-essential xvfb xdotool dbus-x11
+      - name: Prepare toolchains
+        run: |
+          rustup default stable
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          fi
+          npm ci --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit --no-fund
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target
+          key: desktop-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: desktop-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}-
+      - name: Build test package
+        run: npm run package:${{ matrix.platform }}
+      - name: Native unit tests
+        run: cargo test --locked --release --lib --manifest-path src-tauri/Cargo.toml
+      - name: Launch installed Ubuntu build
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./release/*/*.deb
+          dbus-run-session -- xvfb-run -a bash scripts/smoke-ubuntu.sh
+      - name: Launch universal Mac app
+        if: runner.os == 'macOS'
+        run: |
+          app=src-tauri/target/universal-apple-darwin/release/bundle/macos/SkillIsland.app
+          executable=$(plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist")
+          "$app/Contents/MacOS/$executable" &
+          pid=$!
+          sleep 8
+          kill -0 "$pid"
+          kill "$pid"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: SkillIsland-${{ matrix.platform }}-test
+          path: release/
+          if-no-files-found: error
+          retention-days: 14

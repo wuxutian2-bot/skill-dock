@@ -113,8 +113,10 @@ fn default_true() -> bool {
     true
 }
 
+pub const HOTKEY: &str = if cfg!(target_os = "macos") { "⌥⌘S" } else { "Alt+S" };
+
 fn default_hotkey() -> String {
-    "Alt+S".to_string()
+    HOTKEY.to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -147,7 +149,7 @@ impl Default for AppSettings {
             hover_expand: false,
             pinned: false,
             pill_x: None,
-            hotkey: "Alt+S".to_string(),
+            hotkey: default_hotkey(),
             auto_translate_zh: true,
             ai_api_base: String::new(),
             ai_api_key: String::new(),

@@ -53,6 +53,31 @@ impl Drop for Fixture {
 }
 
 #[test]
+#[cfg(unix)]
+fn publication_never_replaces_an_existing_destination() {
+    let f = Fixture::new();
+    let stage = f.home.join("stage");
+    let dest = f.home.join("dest");
+    fs::create_dir(&stage).unwrap();
+    fs::create_dir(&dest).unwrap();
+    assert!(publish_new(&stage, &dest).is_err());
+    assert!(stage.exists() && dest.exists());
+}
+
+#[test]
+#[cfg(unix)]
+fn copying_an_executable_preserves_its_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let script = f.src.join("tool.sh");
+    fs::write(&script, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o750)).unwrap();
+    let (ok, err) = f.install(&["agents"], Mode::Copy).unwrap();
+    assert!(err.is_empty(), "{err:?}");
+    assert_eq!(fs::metadata(ok[0].join("tool.sh")).unwrap().permissions().mode() & 0o777, 0o750);
+}
+
+#[test]
 fn copies_bundled_docs_to_multiple_agents_then_refuses_duplicates() {
     let f = Fixture::new();
     let (paths, failed) = f

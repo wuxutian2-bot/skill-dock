@@ -39,8 +39,8 @@ fn monitor_bounds_logical(window: &WebviewWindow) -> (f64, f64, f64, f64) {
 
     if let Some(m) = monitor {
         let scale = m.scale_factor();
-        let pos = m.position();
-        let size = m.size();
+        let pos = m.work_area().position;
+        let size = m.work_area().size;
         (
             pos.x as f64 / scale,
             pos.y as f64 / scale,
@@ -55,13 +55,16 @@ fn monitor_bounds_logical(window: &WebviewWindow) -> (f64, f64, f64, f64) {
 pub fn position_pill(window: &WebviewWindow, saved_pill_x: Option<f64>) {
     let (mx, my, mw, _mh) = monitor_bounds_logical(window);
     let default_x = mx + (mw - PILL_WIDTH) / 2.0;
-    let x = saved_pill_x
-        .unwrap_or(default_x)
-        .clamp(mx + EDGE_MARGIN, mx + mw - PILL_WIDTH - EDGE_MARGIN);
+    let x = horizontal_position(saved_pill_x.unwrap_or(default_x), mx, mw, PILL_WIDTH);
     let y = my + TOP_MARGIN;
 
     let _ = window.set_size(LogicalSize::new(PILL_WIDTH, PILL_HEIGHT));
     let _ = window.set_position(LogicalPosition::new(x, y));
+}
+
+fn horizontal_position(x: f64, left: f64, available: f64, width: f64) -> f64 {
+    let inset = EDGE_MARGIN.min(((available - width) / 2.0).max(0.0));
+    x.clamp(left + inset, (left + available - width - inset).max(left + inset))
 }
 
 pub fn set_expanded_state(
@@ -85,8 +88,7 @@ pub fn set_expanded_state(
         let pill_center_x = saved_pill_x
             .map(|px| px + PILL_WIDTH / 2.0)
             .unwrap_or(mx + mw / 2.0);
-        let x = (pill_center_x - width / 2.0)
-            .clamp(mx + EDGE_MARGIN, mx + mw - width - EDGE_MARGIN);
+        let x = horizontal_position(pill_center_x - width / 2.0, mx, mw, width);
         let y = my + TOP_MARGIN;
 
         let _ = window.set_size(LogicalSize::new(width, height));

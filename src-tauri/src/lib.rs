@@ -68,7 +68,7 @@ fn save_pill_position(
         .flatten()
         .or_else(|| window.primary_monitor().ok().flatten());
     if let Some(m) = monitor {
-        let my = m.position().y as f64 / m.scale_factor();
+        let my = m.work_area().position.y as f64 / m.scale_factor();
         let _ = window.set_position(tauri::LogicalPosition::new(
             logical_x,
             my + island::TOP_MARGIN,
@@ -201,12 +201,30 @@ fn unbind_skill_github(skill_id: String, state: State<'_, AppState>) -> Result<(
 
 #[tauri::command]
 fn copy_to_clipboard(text: String) -> Result<(), String> {
+    // X11 serves clipboard requests from the owner, which must outlive the command.
+    #[cfg(target_os = "linux")]
+    {
+        static CLIPBOARD: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
+        let mut holder = CLIPBOARD.lock().map_err(|_| "剪贴板不可用")?;
+        if holder.is_none() {
+            *holder = Some(arboard::Clipboard::new().map_err(|e| e.to_string())?);
+        }
+        holder.as_mut().unwrap().set_text(text).map_err(|e| format!("写入剪贴板失败: {e}"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
     let mut clipboard =
         arboard::Clipboard::new().map_err(|e| format!("初始化剪贴板失败: {e}"))?;
     clipboard
         .set_text(text)
         .map_err(|e| format!("写入剪贴板失败: {e}"))
+    }
 }
+
+#[cfg(target_os = "macos")]
+const OPENER: &str = "/usr/bin/open";
+#[cfg(target_os = "linux")]
+const OPENER: &str = "/usr/bin/xdg-open";
 
 #[tauri::command]
 fn open_folder(path: String) -> Result<(), String> {
@@ -230,8 +248,13 @@ fn open_folder(path: String) -> Result<(), String> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        Command::new("open")
-            .arg(p)
+        let mut cmd = Command::new(OPENER);
+        #[cfg(target_os = "macos")]
+        if p.is_file() { cmd.arg("-R"); }
+        #[cfg(target_os = "linux")]
+        let p = if p.is_file() { p.parent().ok_or("无法定位上级目录")? } else { p };
+        if !p.is_absolute() { return Err("目录需要绝对路径".into()); }
+        cmd.arg(p)
             .spawn()
             .map_err(|e| format!("打开目录失败: {e}"))?;
     }
@@ -256,7 +279,7 @@ fn open_external_url(url: String) -> Result<(), String> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        Command::new("open")
+        Command::new(OPENER)
             .arg(trimmed)
             .spawn()
             .map_err(|e| format!("打开浏览器失败: {e}"))?;
@@ -413,16 +436,28 @@ fn quit_app(app: tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let initial_store = store::load_store();
+    let mut initial_store = store::load_store();
+    initial_store.settings.hotkey = models::HOTKEY.to_string();
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(AppState {
             store: Mutex::new(initial_store),
             last_report: Mutex::new(None),
         })
         .manage(IslandRuntime::default())
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+            let shortcut_ready = register_shortcut(app.handle()).is_ok();
+            let suffix = if shortcut_ready {
+                format!(" ({})", models::HOTKEY)
+            } else {
+                if let Ok(mut data) = app.state::<AppState>().store.lock() {
+                    data.settings.hotkey.clear();
+                }
+                String::new()
+            };
             let saved_x = app
                 .state::<AppState>()
                 .store
@@ -456,7 +491,7 @@ pub fn run() {
             }
 
             // System tray
-            let show_item = MenuItem::with_id(app, "toggle", "展开 / 收起灵动岛 (Alt+S)", true, None::<&str>)?;
+            let show_item = MenuItem::with_id(app, "toggle", format!("展开 / 收起灵动岛{suffix}"), true, None::<&str>)?;
             let rescan_item = MenuItem::with_id(app, "rescan", "重新扫描本机 Skills", true, None::<&str>)?;
             let reset_pos_item = MenuItem::with_id(app, "reset_pos", "居中灵动岛位置", true, None::<&str>)?;
             let cache_item = MenuItem::with_id(app, "open_cache", "打开缓存与配置目录", true, None::<&str>)?;
@@ -468,7 +503,7 @@ pub fn run() {
 
             let tray_icon = app.default_window_icon().cloned();
             let mut tray_builder = TrayIconBuilder::new()
-                .tooltip("Skill 灵动岛 (Alt+S)")
+                .tooltip(format!("Skill 灵动岛{suffix}"))
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
@@ -524,23 +559,9 @@ pub fn run() {
             if let Some(icon) = tray_icon {
                 tray_builder = tray_builder.icon(icon);
             }
-            let _ = tray_builder.build(app)?;
-
-            // Global hotkey Alt+S
-            let shortcut = Shortcut::new(Some(Modifiers::ALT), Code::KeyS);
-            let _ = app
-                .global_shortcut()
-                .on_shortcut(shortcut, |app, _shortcut, event| {
-                    if event.state == ShortcutState::Pressed {
-                        let px = app
-                            .state::<AppState>()
-                            .store
-                            .lock()
-                            .ok()
-                            .and_then(|g| g.settings.pill_x);
-                        toggle_island(app, px);
-                    }
-                });
+            if let Err(e) = tray_builder.build(app) {
+                eprintln!("系统托盘不可用：{e}");
+            }
 
             Ok(())
         })
@@ -567,4 +588,24 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Skill Island");
+}
+
+fn register_shortcut(app: &tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("DISPLAY").is_none() {
+        return Err("当前会话没有 X11 显示服务".into());
+    }
+    app.plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .map_err(|e| e.to_string())?;
+    let mut modifiers = Modifiers::ALT;
+    if cfg!(target_os = "macos") {
+        modifiers |= Modifiers::SUPER;
+    }
+    let shortcut = Shortcut::new(Some(modifiers), Code::KeyS);
+    app.global_shortcut().on_shortcut(shortcut, |app, _, event| {
+        if event.state == ShortcutState::Pressed {
+            let px = app.state::<AppState>().store.lock().ok().and_then(|g| g.settings.pill_x);
+            toggle_island(app, px);
+        }
+    }).map_err(|e| e.to_string())
 }

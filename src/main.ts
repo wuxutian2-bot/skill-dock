@@ -680,7 +680,7 @@ function buildInstallCommand(skill: SkillEntry, gh?: GithubLookupResult): string
 function renderPill() {
   const count = state.report?.totalUnique ?? 0;
   rootEl.innerHTML = `
-    <div class="pill-shell" id="pill-shell" title="点击展开 Skill 灵动岛 (${escapeHtml(state.settings.hotkey)})">
+    <div class="pill-shell" id="pill-shell" title="点击展开 Skill 灵动岛">
       <div class="pill-drag" id="pill-drag" title="按住拖动灵动岛位置">
         <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor">
           <circle cx="3" cy="3" r="1.1"/><circle cx="7" cy="3" r="1.1"/>
@@ -693,7 +693,7 @@ function renderPill() {
         <span class="pill-title">Skill 灵动岛</span>
         <span class="pill-count">${state.scanning ? "..." : count}</span>
       </div>
-      <span class="pill-kbd">${escapeHtml(state.settings.hotkey)}</span>
+      ${state.settings.hotkey ? `<span class="pill-kbd">${escapeHtml(state.settings.hotkey)}</span>` : ""}
     </div>
   `;
 
@@ -1089,7 +1089,7 @@ function renderSettingsModalHtml(): string {
         <details class="setting-fold" ${state.settings.customDirs.length ? "open" : ""}>
           <summary>额外扫描目录</summary>
           <div style="display:flex;gap:6px">
-            <input id="input-custom-dir" class="bind-input" placeholder="例如 D:\\my-agent\\skills" />
+            <input id="input-custom-dir" class="bind-input" placeholder="例如 ~/my-agent/skills" />
             <button class="mini-btn primary" id="btn-add-dir">添加</button>
           </div>
           <div class="custom-dirs-list">${customDirsHtml}</div>
@@ -1346,7 +1346,8 @@ function renderDeleteModalHtml(): string {
   const selectedCount = selected.length;
   const onlyLinks = selectedCount > 0 && selected.every((i) => i.isLink);
   const action = onlyLinks ? "仅移除链接" : state.deleteMoveToTrash ? "确认删除" : "永久删除";
-  const linkedPaths = new Set(skill.installs.map(i => i.linkTarget?.toLowerCase()).filter(Boolean));
+  const pathKey = (p: string) => p.startsWith("/") ? p : p.toLowerCase();
+  const linkedPaths = new Set(skill.installs.flatMap(i => i.linkTarget ? [pathKey(i.linkTarget)] : []));
 
   const itemsHtml = skill.installs
     .map((inst) => {
@@ -1354,7 +1355,7 @@ function renderDeleteModalHtml(): string {
       const c = getAgentColor(inst.agent);
       const extraTag = [
         inst.isLink ? '<span class="ver-tag">仅移除链接</span>' : "",
-        linkedPaths.has(inst.dirPath.toLowerCase()) ? '<span class="warn-tag">共享源目录</span>' : "",
+        linkedPaths.has(pathKey(inst.dirPath)) ? '<span class="warn-tag">共享源目录</span>' : "",
         isBuiltinInstall(inst) ? '<span class="warn-tag">内置 Skill</span>' : "",
       ].join("");
       return `

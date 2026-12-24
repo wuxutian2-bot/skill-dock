@@ -120,7 +120,10 @@ pub fn discover_scan_roots(custom_dirs: &[String]) -> Vec<ScanRoot> {
         if trimmed.is_empty() {
             continue;
         }
-        let p = PathBuf::from(trimmed);
+        let p = match (trimmed.strip_prefix("~/"), dirs::home_dir()) {
+            (Some(relative), Some(home)) => home.join(relative),
+            _ => PathBuf::from(trimmed),
+        };
         push_root("自定义目录", "custom", p);
     }
 
@@ -136,7 +139,14 @@ fn capitalize_agent(s: &str) -> String {
 }
 
 fn normalize_path_key(p: &Path) -> String {
+    #[cfg(windows)]
+    {
     p.to_string_lossy().replace('/', "\\").to_lowercase()
+    }
+    #[cfg(unix)]
+    {
+        p.to_string_lossy().into_owned()
+    }
 }
 
 pub fn scan_all_skills(store: &StoreData) -> ScanReport {
@@ -407,9 +417,15 @@ fn inspect_link(path: &Path) -> (bool, Option<String>) {
         Err(_) => return (false, None),
     };
     let is_link = meta.file_type().is_symlink();
+    #[cfg(windows)]
     let target = fs::read_link(path)
         .ok()
         .map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string());
+    #[cfg(unix)]
+    let target = is_link.then(|| {
+        fs::canonicalize(path).or_else(|_| fs::read_link(path))
+            .ok().map(|p| p.to_string_lossy().into_owned())
+    }).flatten();
     (is_link || target.is_some(), target)
 }
 

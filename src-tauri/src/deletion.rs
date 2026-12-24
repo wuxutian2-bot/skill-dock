@@ -163,9 +163,28 @@ fn delete_dir(path: &Path, link: bool, trash: bool) -> Result<(), String> {
     fs::remove_dir_all(path).map_err(|e| format!("永久删除失败：{e}"))
 }
 
-#[cfg(not(windows))]
-fn move_to_trash(_: &Path) -> Result<(), String> {
-    Err("当前系统不支持回收站操作，已保留目录".into())
+#[cfg(target_os = "linux")]
+fn move_to_trash(path: &Path) -> Result<(), String> {
+    let result = std::process::Command::new("/usr/bin/gio")
+        .args(["trash", "--"])
+        .arg(path)
+        .output()
+        .map_err(|e| format!("无法调用系统回收站：{e}"))?;
+    if result.status.success() {
+        Ok(())
+    } else {
+        Err(format!("移入回收站失败：{}", String::from_utf8_lossy(&result.stderr).trim()))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn move_to_trash(path: &Path) -> Result<(), String> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+    let path = NSString::from_str(path.to_str().ok_or("路径无效")?);
+    let url = NSURL::fileURLWithPath(&path);
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, None)
+        .map_err(|e| format!("移入废纸篓失败：{e:?}"))
 }
 
 #[cfg(windows)]

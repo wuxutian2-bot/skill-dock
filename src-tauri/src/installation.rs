@@ -277,6 +277,28 @@ fn link_directory(from: &Path, to: &Path) -> Result<(), String> {
     std::os::unix::fs::symlink(from, to).map_err(|e| e.to_string())
 }
 
+// Unix rename can silently replace a directory or link created after the last scan.
+#[cfg(unix)]
+fn publish_new(stage: &Path, dest: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let from = CString::new(stage.as_os_str().as_bytes())?;
+    let to = CString::new(dest.as_os_str().as_bytes())?;
+    // SAFETY: Both NUL-terminated paths live until the syscall returns.
+    #[cfg(target_os = "linux")]
+    let result = unsafe {
+        libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE)
+    };
+    #[cfg(target_os = "macos")]
+    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+#[cfg(windows)]
+fn publish_new(stage: &Path, dest: &Path) -> io::Result<()> {
+    fs::rename(stage, dest)
+}
+
 fn publish(
     home: &Path,
     src: &SkillInstall,
@@ -331,7 +353,7 @@ fn publish(
         if fs::symlink_metadata(dest).is_ok() {
             return Err("目标已存在，不覆盖".into());
         }
-        fs::rename(&stage, dest).map_err(|e| e.to_string())
+        publish_new(&stage, dest).map_err(|e| e.to_string())
     })();
     if result.is_err() {
         if mode == Mode::Link {
