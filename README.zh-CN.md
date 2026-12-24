@@ -12,11 +12,11 @@
 
 | 系统 | 安装与启动 | 快捷键 |
 | --- | --- | --- |
-| macOS 13 及以上，Apple 芯片和 Intel | 打开 `SkillIsland-1.1.1-macOS-Universal-Test.dmg`，把 SkillIsland 拖到「应用程序」，从那里启动 | ⌥⌘S |
+| macOS 13 及以上，Apple 芯片和 Intel | 打开 `SkillIsland-1.3.0-macOS-Universal-Test.dmg`，把 SkillIsland 拖到「应用程序」，从那里启动 | ⌥⌘S |
 | Ubuntu 24.04 桌面版，x86-64 | 在安装包目录执行下方命令，安装后在应用菜单中搜索 SkillIsland | Alt+S |
 
 ```bash
-sudo apt install ./SkillIsland-1.1.1-Ubuntu-24.04-amd64.deb
+sudo apt install ./SkillIsland-1.3.0-Ubuntu-24.04-amd64.deb
 ```
 
 macOS 测试版使用本地临时签名，未经 Apple Developer ID 签名和公证，系统可能阻止首次打开。应用使用透明窗口，面向直接分发。Ubuntu 使用 APT 安装依赖，可能需要联网。在 Wayland 会话中优先使用 XWayland，窗口位置、快捷键和托盘支持取决于桌面环境。可以直接点击胶囊展开，在「设置」中退出。
@@ -27,10 +27,10 @@ macOS 缓存位于 `~/Library/Application Support/SkillIsland/`，Ubuntu 默认�
 
 前往 [GitHub Releases](https://github.com/wuxutian2-bot/skill-dock/releases) 下载最新版本（当前提供 Windows 10 / 11 x64 安装版与便携版）：
 
-- **安装版（推荐）**：`SkillIsland-1.1.1-Windows-x64-Test-Setup.exe`（本地通过 `npm run package:windows` 构建为 `SkillIsland-1.1.1-Windows-x64-Setup.exe`）。双击后按中文向导安装，完成后从开始菜单打开 SkillIsland；卸载时在 Windows「设置 → 应用」中选择 SkillIsland。
+- **安装版（推荐）**：`SkillIsland-1.3.0-Windows-x64-Test-Setup.exe`（本地通过 `npm run package:windows` 构建为 `SkillIsland-1.3.0-Windows-x64-Setup.exe`）。双击后按中文向导安装，完成后从开始菜单打开 SkillIsland；卸载时在 Windows「设置 → 应用」中选择 SkillIsland。
   - 安装程序会检测 x64 的 Visual C++ 运行库和 Microsoft Edge WebView2。已满足要求的组件会跳过；缺少组件时，安装程序会通过 Windows PowerShell 从微软下载，验证微软签名和文件名，再自动安装并重新检测。请保持联网，系统可能会要求管理员授权。
   - 安装失败时可按提示重试，或先手动安装 [Visual C++ x64](https://aka.ms/vc14/vc_redist.x64.exe) 和 [WebView2 Runtime](https://developer.microsoft.com/zh-cn/microsoft-edge/webview2/) 再运行安装包。
-- **便携版**：`SkillIsland-1.1.1-Windows-x64-Test-Portable.exe`（本地单文件构建为 `SkillIsland.exe`）。无需安装，双击即用，但需要电脑上已有上述运行库。安装版和便携版共用当前用户的配置和缓存（`%LOCALAPPDATA%\SkillIsland\`）。
+- **便携版**：`SkillIsland-1.3.0-Windows-x64-Test-Portable.exe`（本地单文件构建为 `SkillIsland.exe`）。无需安装，双击即用，但需要电脑上已有上述运行库。安装版和便携版共用当前用户的配置和缓存（`%LOCALAPPDATA%\SkillIsland\`）。
 
 > **自签名测试版说明**：当前 GitHub Releases 中的安装版与便携版均为**自签名测试版**（签名主体：`CN=SkillIsland Test Only`）。在其他电脑上运行时，Windows 可能提示证书链不受信任或触发 Microsoft Defender SmartScreen 警告，属于正常现象；建议下载后核对 Release 页面附带的 SHA-256 校验值。
 
