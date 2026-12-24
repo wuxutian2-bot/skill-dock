@@ -37,7 +37,8 @@ export function openInstallDialog(
   box.className = "modal-card install-dialog";
   box.setAttribute("aria-label", "安装到其他 Agent");
   const labels = new Map<string, string>();
-  const single = skill.installs.length === 1;
+  const sources = skill.installs.filter(i => !i.archiveDir);
+  const single = sources.length === 1;
   const project = skill.projectPath?.split(/[\\/]/).pop();
   const sourceLabel = (i: SkillInstall) => [
     project, i.agentKey === "workspace" ? "" : i.agent, i.version && `v${i.version}`,
@@ -53,7 +54,7 @@ export function openInstallDialog(
       <span>来自</span>
       ${single ? `<span title="${escape(first.dirPath)}">${sourceLabel(first)}</span>` : ""}
       <select id="install-source" aria-label="安装来源" ${single ? "hidden" : ""}>
-        ${skill.installs.map(i => `<option value="${escape(i.dirPath)}" ${i.dirPath === first.dirPath ? "selected" : ""}>${sourceLabel(i)}${skill.installs.some(other => other !== i && other.agent === i.agent) ? ` · ${escape(i.dirPath)}` : ""}</option>`).join("")}
+        ${sources.map(i => `<option value="${escape(i.dirPath)}" ${i.dirPath === first.dirPath ? "selected" : ""}>${sourceLabel(i)}${sources.some(other => other !== i && other.agent === i.agent) ? ` · ${escape(i.dirPath)}` : ""}</option>`).join("")}
       </select>
     </div>
     <div class="install-path"></div>

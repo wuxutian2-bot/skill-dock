@@ -75,9 +75,13 @@ pub(crate) fn delete_selected(
             failed.push(format!("未扫描到该安装位置：{path}"));
             continue;
         };
+        if inst.builtin {
+            failed.push(format!("内置 Skill 由 {} 管理，不能删除：{path}", inst.agent));
+            continue;
+        }
         let still_matches = refreshed.is_some_and(|s| {
             s.installs.iter().any(|i| {
-                i.dir_path == path
+                !i.builtin && i.dir_path == path
                     && i.root_dir == inst.root_dir
                     && i.is_link == inst.is_link
                     && i.link_target == inst.link_target

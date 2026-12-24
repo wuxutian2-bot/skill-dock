@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 
 pub(crate) mod workspaces;
 mod deep;
+mod native;
 pub(crate) use deep::DeepIndex;
 
 #[derive(Debug, Clone)]
@@ -71,8 +72,9 @@ pub(crate) fn known_roots(home: &Path) -> Vec<ScanRoot> {
 }
 
 fn discover_scan_roots(custom_dirs: &[String], mut index: Option<&mut DeepIndex>) -> Vec<ScanRoot> {
-    let mut roots: Vec<ScanRoot> = Vec::new();
-    let mut seen_paths: BTreeSet<String> = BTreeSet::new();
+    // App-owned roots take precedence over overlapping custom or project scans.
+    let mut roots = native::discover();
+    let mut seen_paths: BTreeSet<String> = roots.iter().map(|r| normalize_path_key(&r.path)).collect();
 
     let mut push_root = |agent: &str, agent_key: &str, path: PathBuf, project: Option<PathBuf>| {
         if !path.is_dir() {
@@ -94,6 +96,7 @@ fn discover_scan_roots(custom_dirs: &[String], mut index: Option<&mut DeepIndex>
         for root in known_roots(&home) {
             push_root(&root.agent, &root.agent_key, root.path, None);
         }
+        push_root("Grok", "grok", home.join(".grokbot/skills"), None);
 
         // Antigravity plugins: ~/.gemini/config/plugins/<plugin>/skills
         let plugins_dir = home.join(".gemini").join("config").join("plugins");
@@ -219,19 +222,29 @@ pub(crate) fn scan_roots(store: &StoreData, roots: &[ScanRoot]) -> ScanReport {
     let mut agent_count_map: BTreeMap<String, usize> = BTreeMap::new();
 
     for root in roots {
-        let skill_dirs = if root.deep { vec![root.path.clone()] }
-            else { collect_skill_dirs(&root.path, 2, root.project.is_none()) };
-        for dir in skill_dirs {
+        let native = native::builtin(&root.agent_key);
+        let croli = native::croli_manifest(root);
+        let entries = if native && root.path.ends_with("app.asar") {
+            native::packed(root)
+        } else {
+            let dirs = if root.deep { vec![root.path.clone()] }
+                else { collect_skill_dirs(&root.path, if native { 0 } else { 2 }, root.project.is_none()) };
+            dirs.into_iter().map(|p| (p, None)).collect()
+        };
+        for (dir, packed) in entries {
             if !seen_installs.insert(normalize_path_key(&dir)) {
                 continue;
             }
             let skill_md = dir.join("SKILL.md");
-            if !skill_md.is_file() {
-                continue;
-            }
-            let content = match fs::read_to_string(&skill_md) {
-                Ok(c) => c,
-                Err(_) => continue,
+            let archive_dir = packed.as_ref().and_then(|_| root.path.parent())
+                .map(|p| p.to_string_lossy().into_owned());
+            let content = match packed {
+                Some(doc) => doc,
+                None if skill_md.is_file() => match fs::read_to_string(&skill_md) {
+                    Ok(c) => c,
+                    Err(_) => continue,
+                },
+                None => continue,
             };
             let parsed = parse_skill_md(&content);
             let meta = read_meta_json(&dir);
@@ -289,6 +302,8 @@ pub(crate) fn scan_roots(store: &StoreData, roots: &[ScanRoot]) -> ScanReport {
             }
 
             let install = SkillInstall {
+                builtin: native || (dir.parent() == Some(root.path.as_path()) && croli.contains(&folder_name)),
+                archive_dir,
                 agent: root.agent.clone(),
                 agent_key: root.agent_key.clone(),
                 root_dir: root.path.to_string_lossy().to_string(),

@@ -44,7 +44,7 @@ macOS 缓存位于 `~/Library/Application Support/SkillIsland/`，Ubuntu 默认�
 
 ## 核心功能
 
-1. **多 Agent 自动扫描、筛选与搜索**：自动发现 `.agents`、`.claude`、`.codex`、`.qoder`、`.cc-switch`、`.gemini/antigravity`、`builtin`、`plugins`、`.cursor`、`.croli` 等 10+ 目录及自定义目录；解析 `SKILL.md` 与 `_meta.json`，识别软链接/Junction，并将多端重复安装的 Skill 自动合并展示；支持按 Agent 筛选、关键词实时搜索以及 Markdown 详情预览。
+1. **多 Agent 自动扫描、筛选与搜索**：自动发现 `.agents`、`.claude`、`.codex`、`.qoder`、`.cc-switch`、`.gemini/antigravity`、`builtin`、`plugins`、`.cursor`、`.croli`、`.dsh`、`.workbuddy-ai`、`.grok`/`.grokbot` 等 10+ 目录、应用内置包及自定义目录；解析 `SKILL.md` 与 `_meta.json`，识别软链接/Junction，并将多端重复安装的 Skill 自动合并展示；支持按 Agent 筛选、关键词实时搜索以及 Markdown 详情预览。
 2. **优先 GitHub 溯源与详细注解**：
    - 自动复用本机 `gh` 登录态（仅内存中读取，不落盘）并自动适配 Windows 系统代理。
    - 依次从缓存 → 本地 `.git/config` & `SKILL.md` 内显式链接 → GitHub 智能检索（结合名称、Agent/Skill 生态相关性与 Stars 打分）获取仓库信息与完整 Markdown README。
@@ -55,6 +55,12 @@ macOS 缓存位于 `~/Library/Application Support/SkillIsland/`，Ubuntu 默认�
    - 翻译 Markdown 时自动保护代码块、终端命令和链接原样不被破坏；支持顶栏 **翻译** 一键翻译所有英文简介，详情页随时点击 **原文 / 中文** 秒切。
    - 也支持在「设置」中填入自定义 OpenAI 兼容 API（如 DeepSeek / GPT）以获得大模型级技术文档翻译。
 4. **跨 Agent 复用**：用「复制提示词」让另一个对话参考本机文档。旁边的下拉箭头可复制 `SKILL.md`，匹配仓库后也能复制仓库链接和安装命令。需要持久安装时，点击「安装到其他 Agent」。安装直接读取本机文件，无需访问 GitHub 或执行安装命令。
+
+## 应用内置 Skill
+
+常规扫描会检查 WorkBuddy、DeepSeek Harness（DSH）、Croli 和 Grok Bot 的本地技能目录与应用包，无需开启深度扫描。在 Windows 上，灵动岛通过安装记录与默认程序目录定位应用；在 macOS 和 Ubuntu 上，会检查标准应用目录（`/Applications`、`~/Applications` 与 `/opt`）。WorkBuddy 优先读取当前启用版本的主目录和内置插件，Croli 通过本地清单识别内置项。仅在线提供的技能不会显示。
+
+按 Agent 筛选时，同一标识只计一次。「SKILL.md」页列出各个位置。标有「内置 · 只读」的位置无法从灵动岛删除，独立副本和链接仍可单独管理。封装在 `app.asar` 中的文档可预览和复制文本，不能直接安装到其他 Agent。应用升级后点击刷新即可重新识别。
 
 ## 项目 Skill 与深度扫描（1.3.0）
 

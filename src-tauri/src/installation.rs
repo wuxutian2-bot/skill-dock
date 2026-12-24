@@ -54,6 +54,9 @@ fn source<'a>(skill: &'a SkillEntry, dir: &str) -> Result<&'a SkillInstall, Stri
         .iter()
         .find(|i| i.dir_path == dir)
         .ok_or("请选择此 Skill 已扫描的来源")?;
+    if src.archive_dir.is_some() {
+        return Err("应用包内的 Skill 仅供预览，不能直接安装".into());
+    }
     let path = Path::new(dir);
     if src.snapshot.is_none() || scanner::install_snapshot(path) != src.snapshot {
         return Err("来源已变化，请重新扫描再安装".into());
@@ -227,7 +230,7 @@ fn contents(src: &SkillInstall) -> Result<(Contents, Vec<String>), String> {
         return Err("SKILL.md 缺少 name 或 description，无法确认是可移植的 Skill".into());
     }
     let mut warnings = Vec::new();
-    if src.agent_key.contains("builtin")
+    if src.builtin || src.agent_key.contains("builtin")
         || src.agent_key.contains("plugin")
         || dir.components().any(|p| p.as_os_str() == ".system")
     {

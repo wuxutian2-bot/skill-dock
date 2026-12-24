@@ -46,7 +46,7 @@ Download the latest Windows 10 / 11 x64 builds from [GitHub Releases](https://gi
 ## Key Features
 
 1. **Multi-Agent Scanning, Deduplication, Search & Filtering**:
-   - Automatically discovers skills across 10+ directories—including `.agents`, `.claude`, `.codex`, `.qoder`, `.cc-switch`, `.gemini/antigravity`, `builtin`, `plugins`, `.cursor`, `.croli`, and user-configured custom directories.
+   - Automatically discovers skills across 10+ directories—including `.agents`, `.claude`, `.codex`, `.qoder`, `.cc-switch`, `.gemini/antigravity`, `builtin`, `plugins`, `.cursor`, `.croli`, `.dsh`, `.workbuddy-ai`, `.grok`/`.grokbot`, app built-in packages, and user-configured custom directories.
    - Parses `SKILL.md` and `_meta.json`, detects symlinks and NTFS directory junctions, and merges duplicate installations across agents into a single unified entry.
    - Supports instant keyword search, per-agent filtering, and live Markdown preview for both GitHub READMEs and local `SKILL.md` files.
 2. **GitHub Provenance & Full README Lookup**:
@@ -62,6 +62,12 @@ Download the latest Windows 10 / 11 x64 builds from [GitHub Releases](https://gi
    - Click **Copy Prompt** to copy a ready-to-use prompt instructing another agent session to reference the local skill documentation.
    - Use the adjacent dropdown menu to copy raw `SKILL.md` content, and—when matched to a repository—copy the GitHub URL or install command.
    - For persistent cross-agent installation, click **Install to Other Agents**. Installation reads local files directly without contacting GitHub or running external install scripts.
+
+## Built-in Skills
+
+Standard scans check local skill folders and app packages for WorkBuddy, DeepSeek Harness (DSH), Croli, and Grok Bot, even with deep scanning disabled. On Windows, SkillIsland checks installation records and standard program folders to locate the apps; on macOS and Ubuntu, it checks standard application directories (`/Applications`, `~/Applications`, and `/opt`). It prefers WorkBuddy's active version, including its built-in plugins, and uses Croli's local manifest to identify managed skills. Online-only skills are outside the scan.
+
+Agent filters count each skill identifier once. The `SKILL.md` tab lists all locations. Locations marked **内置 · 只读** (built-in, read-only) are protected from deletion in SkillIsland, while separate copies and links can still be managed individually. Documents packed in `app.asar` support preview and text copying only, and cannot be installed directly to other agents. Refresh after an app update to discover changes.
 
 ## Project Skills and Deep Scanning (1.3.0)
 

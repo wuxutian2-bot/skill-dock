@@ -1,4 +1,6 @@
 export interface SkillInstall {
+  builtin: boolean;
+  archiveDir: string | null;
   agent: string;
   agentKey: string;
   rootDir: string;

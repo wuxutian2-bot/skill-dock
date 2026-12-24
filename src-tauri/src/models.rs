@@ -13,6 +13,10 @@ pub(crate) struct InstallSnapshot {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillInstall {
+    #[serde(default)]
+    pub builtin: bool,
+    #[serde(default)]
+    pub archive_dir: Option<String>,
     pub agent: String,
     pub agent_key: String,
     pub root_dir: String,

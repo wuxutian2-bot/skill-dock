@@ -217,6 +217,7 @@ function getFilteredSkills(): SkillEntry[] {
       s.projectPath ?? "",
       s.thirdParty ? "第三方" : s.projectPath ? "项目" : "全局",
       s.comparison ?? "",
+      s.installs.some(i => i.builtin) ? "内置 原生" : "",
       ...s.installs.map(i => i.dirPath),
     ]
       .join(" ")
@@ -705,6 +706,9 @@ async function openLocalFolder(path: string) {
 
 function buildCrossAgentPrompt(skill: SkillEntry, gh?: GithubLookupResult): string {
   const summary = skill.descriptionZh ?? skill.description;
+  if (skill.installs.some(i => i.archiveDir && i.dirPath === skill.primaryPath)) {
+    return `请参考以下 ${skill.name} 的内置 Skill 文档。配套文件位于应用包内，可能无法直接读取。\n\n${skill.localMarkdown}`;
+  }
   const lines = [`请在本次任务中优先读取本机 SKILL.md，并按需查阅同目录的配套文件。`, `- Skill 名称：${skill.name}`];
   if (gh?.primary && gh.source !== "search") {
     lines.push(`- GitHub 仓库与详解：${gh.primary.htmlUrl}`);
@@ -810,7 +814,8 @@ function renderSkillListHtml(filtered: SkillEntry[], selectedId: string | null):
       const agentBadges = shownAgents
         .map((a) => {
           const c = getAgentColor(a);
-          return `<span class="agent-tag" style="background:${c.bg};color:${c.fg}">${escapeHtml(a)}</span>`;
+          const builtin = skill.installs.some(i => i.agent === a && i.builtin);
+          return `<span class="agent-tag" style="background:${c.bg};color:${c.fg}">${escapeHtml(a)}${builtin ? " 内置" : ""}</span>`;
         })
         .join("");
       const moreBadge =
@@ -893,9 +898,9 @@ function renderDetailHtml(skill: SkillEntry | null): string {
       const c = getAgentColor(inst.agent);
       const linkMark = inst.isLink ? icon("link", 12) : "";
       return `
-        <button class="install-pill" data-open-folder="${escapeHtml(inst.dirPath)}" title="点击在资源管理器打开：${escapeHtml(inst.dirPath)}">
+        <button class="install-pill" data-open-folder="${escapeHtml(inst.archiveDir ?? inst.dirPath)}" title="${escapeHtml(inst.dirPath)}">
           <span class="chip-dot" style="background:${c.dot}"></span>
-          <span>${escapeHtml(inst.agentKey === "agents" && !skill.projectPath ? "Agents · Codex 共享" : inst.agent)}${linkMark}</span>
+          <span>${escapeHtml(inst.agentKey === "agents" && !skill.projectPath ? "Agents · Codex 共享" : inst.agent)}${inst.builtin ? " 内置" : ""}${linkMark}</span>
         </button>
       `;
     })
@@ -1017,15 +1022,15 @@ function renderDetailHtml(skill: SkillEntry | null): string {
         (inst) => `
         <div class="path-row">
           <div>
-            <div style="font-size:11.5px;font-weight:600;color:#e2e8f0">${escapeHtml(inst.agent)}${
+            <div style="font-size:11.5px;font-weight:600;color:#e2e8f0">${escapeHtml(inst.agent)}${inst.builtin ? ' <span class="ver-tag">内置 · 只读</span>' : ""}${
               inst.isLink ? ` <span class="ver-tag">软链接 → ${escapeHtml(inst.linkTarget ?? "")}</span>` : ""
             }</div>
             <div class="path-text">${escapeHtml(inst.skillMdPath)}</div>
           </div>
           <div style="display:flex;gap:5px;flex-shrink:0">
             <button class="mini-btn" data-copy-path="${escapeHtml(inst.skillMdPath)}">复制路径</button>
-            <button class="mini-btn" data-open-folder="${escapeHtml(inst.dirPath)}">打开</button>
-            ${skill.deep ? "" : `<button class="mini-btn danger" data-delete-install="${escapeHtml(inst.dirPath)}" title="删除此 Agent 下的安装">删除</button>`}
+            <button class="mini-btn" data-open-folder="${escapeHtml(inst.archiveDir ?? inst.dirPath)}">${inst.archiveDir ? "打开包目录" : "打开"}</button>
+            ${skill.deep || inst.builtin ? "" : `<button class="mini-btn danger" data-delete-install="${escapeHtml(inst.dirPath)}" title="删除此 Agent 下的安装">删除</button>`}
           </div>
         </div>
       `
@@ -1096,8 +1101,10 @@ function renderDetailHtml(skill: SkillEntry | null): string {
         </details>
       </div>
       <button class="quiet-btn" id="btn-open-primary-dir" aria-label="打开目录" title="打开目录">${icon("folder",17)}</button>
-      ${skill.deep ? "" : `<button class="quiet-btn" id="btn-delete-skill" aria-label="删除 Skill" title="删除 Skill">${icon("trash",17)}</button>`}
-      ${skill.deep && skill.primaryPath === skill.projectPath
+      ${skill.deep || skill.installs.every(i => i.builtin) ? "" : `<button class="quiet-btn" id="btn-delete-skill" aria-label="删除 Skill" title="删除 Skill">${icon("trash",17)}</button>`}
+      ${skill.installs.every(i => i.archiveDir)
+        ? '<span class="doc-comparison">应用包内 · 仅预览</span>'
+        : skill.deep && skill.primaryPath === skill.projectPath
         ? '<span class="doc-comparison">项目根目录 · 仅预览</span>'
         : `<button class="reuse-btn install-action" id="btn-install-agent" ${state.scanning ? "disabled" : ""}>${icon("install",16)}安装到其他 Agent</button>`}
     </div>
@@ -1359,14 +1366,17 @@ function bindDetailEvents(selected: SkillEntry | null) {
   });
 
   document.getElementById("btn-open-primary-dir")?.addEventListener("click", () => {
-    openLocalFolder(selected.primaryPath);
+    const primary = selected.installs.find(i => i.dirPath === selected.primaryPath);
+    openLocalFolder(primary?.archiveDir ?? selected.primaryPath);
   });
 
   document.querySelector("#detail-pane > .reuse-bar #btn-install-agent")?.addEventListener("click", () => {
     if (state.scanning || state.deleting || state.showSettings || state.deleteModalSkillId) return;
-    const first = selected.installs.find(i => i.agent === state.selectedAgent) ??
-      selected.installs.find(i => state.selectedAgent === "Codex" && i.agentKey === "agents") ??
-      selected.installs.find(i => i.dirPath === selected.primaryPath) ?? selected.installs[0];
+    const sources = selected.installs.filter(i => !i.archiveDir);
+    if (!sources.length) return;
+    const first = sources.find(i => i.agent === state.selectedAgent) ??
+      sources.find(i => state.selectedAgent === "Codex" && i.agentKey === "agents") ??
+      sources.find(i => i.dirPath === selected.primaryPath) ?? sources[0];
     openInstallDialog(selected, first, escapeHtml, (report) => {
       state.report = report;
       if (!state.expanded) return renderPill();
@@ -1393,7 +1403,7 @@ function isBuiltinInstall(inst: SkillEntry["installs"][number]) {
 }
 
 function openDeleteModal(skill: SkillEntry, presetPaths?: string[]) {
-  if (skill.deep) return;
+  if (skill.deep || skill.installs.every(i => i.builtin)) return;
   if (state.deleting || state.scanning || state.deleteModalSkillId || installDialogActive()) return;
   state.deleteModalSkillId = skill.id;
   state.deleteMoveToTrash = true;
@@ -1416,15 +1426,16 @@ function renderDeleteModalHtml(): string {
   if (!skill) return "";
 
   const selectedSet = new Set(state.deleteSelectedPaths);
-  const allChecked = skill.installs.every((i) => selectedSet.has(i.dirPath));
-  const selected = skill.installs.filter((i) => selectedSet.has(i.dirPath));
+  const removable = skill.installs.filter(i => !i.builtin);
+  const allChecked = removable.every((i) => selectedSet.has(i.dirPath));
+  const selected = removable.filter((i) => selectedSet.has(i.dirPath));
   const selectedCount = selected.length;
   const onlyLinks = selectedCount > 0 && selected.every((i) => i.isLink);
   const action = onlyLinks ? "仅移除链接" : state.deleteMoveToTrash ? "确认删除" : "永久删除";
   const pathKey = (p: string) => p.startsWith("/") ? p : p.toLowerCase();
   const linkedPaths = new Set(skill.installs.flatMap(i => i.linkTarget ? [pathKey(i.linkTarget)] : []));
 
-  const itemsHtml = skill.installs
+  const itemsHtml = removable
     .map((inst) => {
       const checked = selectedSet.has(inst.dirPath);
       const c = getAgentColor(inst.agent);
@@ -1460,10 +1471,10 @@ function renderDeleteModalHtml(): string {
         <div class="delete-sub">删除文件夹会一并移除其中的全部文件。${linkedPaths.size ? "如需保留共享源目录，请只勾选链接。" : ""}</div>
 
         ${
-          skill.installs.length > 1
+          removable.length > 1
             ? `
               <div class="delete-toolbar">
-                <span style="font-size:11.5px;color:var(--text-secondary)">安装位置 (${skill.installs.length})</span>
+                <span style="font-size:11.5px;color:var(--text-secondary)">可删除位置 (${removable.length})</span>
                 <button class="mini-btn" id="btn-delete-toggle-all" ${state.deleting ? "disabled" : ""}>${allChecked ? "取消全选" : "全选"}</button>
               </div>
             `
@@ -1548,8 +1559,9 @@ function bindDeleteModalEvents(modal: Element) {
   });
 
   modal.querySelector("#btn-delete-toggle-all")?.addEventListener("click", () => {
-    const allSelected = skill.installs.every((i) => state.deleteSelectedPaths.includes(i.dirPath));
-    state.deleteSelectedPaths = allSelected ? [] : skill.installs.map((i) => i.dirPath);
+    const removable = skill.installs.filter(i => !i.builtin);
+    const allSelected = removable.every((i) => state.deleteSelectedPaths.includes(i.dirPath));
+    state.deleteSelectedPaths = allSelected ? [] : removable.map((i) => i.dirPath);
     syncDeleteModal();
   });
 
