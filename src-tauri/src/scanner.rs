@@ -141,7 +141,7 @@ fn capitalize_agent(s: &str) -> String {
 fn normalize_path_key(p: &Path) -> String {
     #[cfg(windows)]
     {
-    p.to_string_lossy().replace('/', "\\").to_lowercase()
+        p.to_string_lossy().replace('/', "\\").to_lowercase()
     }
     #[cfg(unix)]
     {

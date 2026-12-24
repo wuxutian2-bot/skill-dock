@@ -2,9 +2,28 @@
 
 [English](./README.md) | **简体中文**
 
-一个轻量级（~6 MB 单文件便携版）Windows 桌面「灵动岛」工具，双击即用，帮你随时看清本机所有 AI Agent 已安装的 Skills、每个 Skill 的用途，并**优先从 GitHub 拉取原仓库与详细 README 注解**，方便一键复制到其他 Agent 使用或本地跨 Agent 安装。
+SkillIsland 是一个桌面灵动岛，可以查看本机 AI Agent 安装的 Skills、搜索文档、复制提示词，并在不同 Agent 之间安装或共享本地 Skill。这个分支提供 macOS 和 Ubuntu 测试版，保留 Windows 1.1.1 的界面。
 
 ## 下载与快速使用
+
+### macOS 和 Ubuntu 测试版
+
+从 [GitHub Actions 构建记录](https://github.com/wuxutian2-bot/skill-dock/actions/workflows/desktop-test.yml) 选取成功的任务，下载对应系统的 Artifact 并解压。测试包不会自动发布到 Releases。
+
+| 系统 | 安装与启动 | 快捷键 |
+| --- | --- | --- |
+| macOS 13 及以上，Apple 芯片和 Intel | 打开 `SkillIsland-1.1.1-macOS-Universal-Test.dmg`，把 SkillIsland 拖到「应用程序」，从那里启动 | ⌥⌘S |
+| Ubuntu 24.04 桌面版，x86-64 | 在安装包目录执行下方命令，安装后在应用菜单中搜索 SkillIsland | Alt+S |
+
+```bash
+sudo apt install ./SkillIsland-1.1.1-Ubuntu-24.04-amd64.deb
+```
+
+macOS 测试版使用本地临时签名，未经 Apple Developer ID 签名和公证，系统可能阻止首次打开。应用使用透明窗口，面向直接分发。Ubuntu 使用 APT 安装依赖，可能需要联网。在 Wayland 会话中优先使用 XWayland，窗口位置、快捷键和托盘支持取决于桌面环境。可以直接点击胶囊展开，在「设置」中退出。
+
+macOS 缓存位于 `~/Library/Application Support/SkillIsland/`，Ubuntu 默认位于 `~/.local/share/SkillIsland/`。这两个系统的 Codex 共享目录均为 `~/.agents/skills`。自定义路径支持 `~/`。共享链接使用符号链接。
+
+### Windows
 
 前往 [GitHub Releases](https://github.com/wuxutian2-bot/skill-dock/releases) 下载最新版本（当前提供 Windows 10 / 11 x64 安装版与便携版）：
 
@@ -18,7 +37,7 @@
 ### 交互与快捷键
 
 - **顶部灵动岛胶囊**：启动后停靠屏幕顶部中央，显示本机去重后的 Skill 数量；窗口紧贴胶囊尺寸，不遮挡其他软件点击。按住左侧小圆点可横向拖动位置。
-- **`Alt + S`** 或 **点击胶囊**：平滑展开 / 收起灵动岛面板（可在「设置」中开启鼠标悬停自动展开）。
+- **点击胶囊**、Windows 和 Ubuntu 上的 **Alt+S** 或 Mac 上的 **⌥⌘S** 均可展开或收起面板。
 - **`Esc`** 或 **点击窗口外部**：自动收起回顶部胶囊（点击右上角 `📌` 钉住后失焦不会收起）。
 - **上下方向键 `↑` / `↓`**：快速切换 Skill 查看详情。
 - **系统托盘右键菜单**：展开/收起、重新扫描、居中位置、打开缓存目录、退出。
@@ -54,11 +73,25 @@
 
 在「SKILL.md」里点击某个安装位置旁的「删除」，只会预选该位置。底部的垃圾桶按钮可以批量操作，多处安装或单个内置 Skill 默认不勾选。按 `Esc` 可以取消。
 
-每次打开确认框，普通文件夹默认移入 Windows 回收站。取消勾选后，确认按钮会显示「永久删除」。两种方式都会处理整个文件夹及其中的文件。软链接和目录联接只移除链接本身，链接不进入回收站。
+普通文件夹默认移入系统回收站或废纸篓。如果该操作不可用，程序会提示失败，保留目录。取消勾选后，确认按钮会显示「永久删除」。软链接和目录联接只移除链接本身，链接不进入回收站。
 
 如需保留共享源目录，只勾选要移除的链接。程序会阻止删除仍被其他已扫描安装使用的源目录。扫描范围以外的引用无法自动检查。
 
 ## 本地开发与重新打包
+
+在目标系统安装 Node.js 22、稳定版 Rust 和 [Tauri 编译依赖](https://v2.tauri.app/start/prerequisites/)，执行 `npm ci`。测试包和校验文件位于 `release/1.1.1/`。
+
+```bash
+# macOS，需安装 Xcode 命令行工具
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+npm run package:macos
+
+# Ubuntu 24.04
+sudo apt install build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev libssl-dev
+npm run package:ubuntu
+```
+
+Windows 构建命令如下。
 
 ```powershell
 # 前端构建

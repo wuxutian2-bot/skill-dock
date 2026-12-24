@@ -7,10 +7,10 @@ window=$(timeout 30 xdotool search --sync --onlyvisible --pid "$pid" --name 'Ski
 test -n "$window"
 sleep 3
 kill -0 "$pid"
-xdotool getwindowgeometry "$window"
+xdotool getwindowgeometry "$window" | tee /dev/stderr | grep '276x44'
 xdotool key alt+s
 sleep 2
-xdotool getwindowgeometry "$window" | grep '920x590'
+xdotool getwindowgeometry "$window" | tee /dev/stderr | grep '920x590'
 xdotool key alt+s
 sleep 2
-xdotool getwindowgeometry "$window" | grep '276x44'
+xdotool getwindowgeometry "$window" | tee /dev/stderr | grep '276x44'

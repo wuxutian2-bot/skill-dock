@@ -209,15 +209,17 @@ fn copy_to_clipboard(text: String) -> Result<(), String> {
         if holder.is_none() {
             *holder = Some(arboard::Clipboard::new().map_err(|e| e.to_string())?);
         }
-        holder.as_mut().unwrap().set_text(text).map_err(|e| format!("写入剪贴板失败: {e}"))
+        holder.as_mut().ok_or("剪贴板不可用")?
+            .set_text(text)
+            .map_err(|e| format!("写入剪贴板失败: {e}"))
     }
     #[cfg(not(target_os = "linux"))]
     {
-    let mut clipboard =
-        arboard::Clipboard::new().map_err(|e| format!("初始化剪贴板失败: {e}"))?;
-    clipboard
-        .set_text(text)
-        .map_err(|e| format!("写入剪贴板失败: {e}"))
+        let mut clipboard =
+            arboard::Clipboard::new().map_err(|e| format!("初始化剪贴板失败: {e}"))?;
+        clipboard
+            .set_text(text)
+            .map_err(|e| format!("写入剪贴板失败: {e}"))
     }
 }
 
@@ -466,6 +468,8 @@ pub fn run() {
                 .and_then(|g| g.settings.pill_x);
 
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "linux")]
+                window.set_resizable(true)?;
                 position_pill(&window, saved_x);
                 let _ = window.show();
 

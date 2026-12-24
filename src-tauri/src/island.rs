@@ -52,13 +52,30 @@ fn monitor_bounds_logical(window: &WebviewWindow) -> (f64, f64, f64, f64) {
     }
 }
 
+fn resize_island(window: &WebviewWindow, width: f64, height: f64) {
+    // GTK gives a non-resizable WebKit view a natural minimum height of 200.
+    // Fixed geometry hints allow the 44px pill without enabling manual resizing.
+    #[cfg(target_os = "linux")]
+    {
+        let w = Some(tauri::LogicalUnit::new(width).into());
+        let h = Some(tauri::LogicalUnit::new(height).into());
+        let _ = window.set_size_constraints(tauri::WindowSizeConstraints {
+            min_width: w,
+            min_height: h,
+            max_width: w,
+            max_height: h,
+        });
+    }
+    let _ = window.set_size(LogicalSize::new(width, height));
+}
+
 pub fn position_pill(window: &WebviewWindow, saved_pill_x: Option<f64>) {
     let (mx, my, mw, _mh) = monitor_bounds_logical(window);
     let default_x = mx + (mw - PILL_WIDTH) / 2.0;
     let x = horizontal_position(saved_pill_x.unwrap_or(default_x), mx, mw, PILL_WIDTH);
     let y = my + TOP_MARGIN;
 
-    let _ = window.set_size(LogicalSize::new(PILL_WIDTH, PILL_HEIGHT));
+    resize_island(window, PILL_WIDTH, PILL_HEIGHT);
     let _ = window.set_position(LogicalPosition::new(x, y));
 }
 
@@ -91,7 +108,7 @@ pub fn set_expanded_state(
         let x = horizontal_position(pill_center_x - width / 2.0, mx, mw, width);
         let y = my + TOP_MARGIN;
 
-        let _ = window.set_size(LogicalSize::new(width, height));
+        resize_island(window, width, height);
         let _ = window.set_position(LogicalPosition::new(x, y));
         let _ = window.show();
         let _ = window.set_focus();

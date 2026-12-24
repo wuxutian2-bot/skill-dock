@@ -2,11 +2,26 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-**SkillIsland** (*Skill 灵动岛*) is a lightweight (~6 MB single-file portable) Windows desktop **Dynamic Island** utility for discovering, inspecting, reusing, installing, and managing AI Agent skills across your machine. It scans installed skills from multiple AI agents, automatically resolves their upstream GitHub repositories and full `README` documentation, and lets you reuse prompts or install skills across agents locally.
+**SkillIsland** (*Skill 灵动岛*) is a desktop utility for discovering and managing AI agent skills. It scans local skills, looks up their GitHub documentation, and lets you reuse prompts or install skills across agents. This branch adds macOS and Ubuntu test builds to the Windows 1.1.1 interface.
 
 > **Note**: The application UI and Windows NSIS setup wizard are currently in Simplified Chinese.
 
 ## Download & Installation
+
+### macOS and Ubuntu test packages
+
+Download the artifact for your platform from a successful [Desktop test packages run](https://github.com/wuxutian2-bot/skill-dock/actions/workflows/desktop-test.yml). Extract the archive to find the package and its SHA-256 checksum. These builds do not publish a release.
+
+| Desktop | Installation | Toggle |
+| --- | --- | --- |
+| macOS 13+, Apple silicon and Intel | Open `SkillIsland-1.1.1-macOS-Universal-Test.dmg`, drag SkillIsland into Applications, and launch it there. | ⌥⌘S |
+| Ubuntu 24.04 x86-64 | Run `sudo apt install ./SkillIsland-1.1.1-Ubuntu-24.04-amd64.deb` from the download folder and open SkillIsland from the application menu. | Alt+S |
+
+The Mac build uses an ad hoc signature and has no Apple notarization. Gatekeeper may block it. APT downloads missing runtime dependencies on Ubuntu. The app prefers XWayland in Wayland sessions. Positioning, tray integration and shortcuts depend on the desktop environment. You can always click the pill and exit from Settings.
+
+Settings live in `~/Library/Application Support/SkillIsland/` on macOS and normally in `~/.local/share/SkillIsland/` on Ubuntu. Both platforms support `~/` in custom paths, use `~/.agents/skills` for shared Codex installs, and use symlinks for linked installs.
+
+### Windows
 
 Download the latest Windows 10 / 11 x64 builds from [GitHub Releases](https://github.com/wuxutian2-bot/skill-dock/releases):
 
@@ -23,7 +38,7 @@ Download the latest Windows 10 / 11 x64 builds from [GitHub Releases](https://gi
 ### Interactions & Shortcuts
 
 - **Top Dynamic Island Pill**: Docks at the top center of the screen and displays the deduplicated count of local skills. The transparent window hugs the pill dimensions so it does not block clicks on other apps. Drag horizontally by the left grip dot to reposition.
-- **`Alt + S`** or **Click the pill**: Smoothly expand or collapse the panel (hover-to-expand can be enabled in Settings).
+- **Click the pill**, press **Alt+S** on Windows or Ubuntu, or press **⌥⌘S** on macOS to toggle the panel.
 - **`Esc`** or **Click outside the window**: Automatically collapse back to the top pill (click `📌` in the top-right corner to pin the panel so focus loss will not collapse it).
 - **`↑` / `↓` Arrow Keys**: Quickly navigate through skills and preview their details.
 - **System Tray Menu**: Expand/collapse, rescan local skills, center island position, open cache & config directory, quit.
@@ -64,12 +79,24 @@ For example, installing Antigravity's `agy-customizations` into Codex copies the
 ## Safe Skill Deletion
 
 - Clicking **Delete** next to a specific install location in the `SKILL.md` view pre-selects only that location. The bottom trash button opens batch deletion, where multi-location installs and single built-in skills are unchecked by default. Press `Esc` to cancel.
-- Regular directories default to moving into the **Windows Recycle Bin**. Unchecking that option switches the confirmation action to **Permanent Delete**. Both modes apply to the entire skill directory and its contents. Symlinks and directory junctions remove only the link itself and do not go to the Recycle Bin.
+- Regular directories go to the system Trash or Recycle Bin by default. A failed trash operation leaves the directory in place. Uncheck this option to explicitly choose **Permanent Delete**. Removing a symlink or junction removes only the link itself and skips the Trash.
 - To preserve a shared source directory, select only the links you want to remove. SkillIsland blocks deleting a source directory that is still referenced by another scanned installation (references outside scanned directories cannot be detected automatically).
 
 ## Local Development, Testing & Packaging
 
-Prerequisites: Node.js / npm, Rust `1.88+`, and Windows x64 (for NSIS installer packaging).
+Install Node.js 22, stable Rust, and the [Tauri build dependencies](https://v2.tauri.app/start/prerequisites/) for your OS. Run `npm ci` before packaging. Packages and SHA-256 checksums are written to `release/1.1.1/`.
+
+```bash
+# macOS with Xcode Command Line Tools
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+npm run package:macos
+
+# Ubuntu 24.04
+sudo apt install build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev libssl-dev
+npm run package:ubuntu
+```
+
+Use the following commands on Windows x64.
 
 ```powershell
 # Install dependencies and build the frontend
