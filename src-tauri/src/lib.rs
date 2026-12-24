@@ -436,6 +436,22 @@ fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+fn collapse_after_blur(window: &tauri::WebviewWindow) {
+    let runtime = window.state::<IslandRuntime>();
+    if !runtime.expanded.load(Ordering::SeqCst) || should_ignore_blur(&runtime) {
+        return;
+    }
+    let (pinned, px) = window
+        .state::<AppState>()
+        .store
+        .lock()
+        .map(|g| (g.settings.pinned, g.settings.pill_x))
+        .unwrap_or((false, None));
+    if !pinned {
+        set_expanded_state(window, &runtime, false, px);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut initial_store = store::load_store();
@@ -474,22 +490,25 @@ pub fn run() {
                 let _ = window.show();
 
                 let win_handle = window.clone();
-                let app_handle = app.handle().clone();
                 window.on_window_event(move |event| {
                     if let WindowEvent::Focused(false) = event {
-                        let runtime = app_handle.state::<IslandRuntime>();
-                        if !runtime.expanded.load(Ordering::SeqCst) || should_ignore_blur(&runtime) {
-                            return;
+                        #[cfg(target_os = "linux")]
+                        {
+                            // X11 grabs keyboard focus before dispatching the shortcut.
+                            // Only collapse if the loss of focus persists.
+                            let window = win_handle.clone();
+                            tauri::async_runtime::spawn(async move {
+                                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                                let handle = window.clone();
+                                let _ = window.run_on_main_thread(move || {
+                                    if matches!(handle.is_focused(), Ok(false)) {
+                                        collapse_after_blur(&handle);
+                                    }
+                                });
+                            });
                         }
-                        let (pinned, px) = app_handle
-                            .state::<AppState>()
-                            .store
-                            .lock()
-                            .map(|g| (g.settings.pinned, g.settings.pill_x))
-                            .unwrap_or((false, None));
-                        if !pinned {
-                            set_expanded_state(&win_handle, &runtime, false, px);
-                        }
+                        #[cfg(not(target_os = "linux"))]
+                        collapse_after_blur(&win_handle);
                     }
                 });
             }

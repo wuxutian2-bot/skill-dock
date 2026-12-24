@@ -59,8 +59,6 @@ jobs:
           path: release/
           if-no-files-found: error
           retention-days: 14
-      - name: Native unit tests
-        run: cargo test --locked --release --lib --manifest-path src-tauri/Cargo.toml
       - name: Launch installed Ubuntu build
         if: runner.os == 'Linux'
         run: |
@@ -76,3 +74,5 @@ jobs:
           sleep 8
           kill -0 "$pid"
           kill "$pid"
+      - name: Native unit tests
+        run: cargo test --locked --release --lib --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml

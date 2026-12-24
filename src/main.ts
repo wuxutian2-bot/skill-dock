@@ -830,7 +830,7 @@ function renderDetailHtml(skill: SkillEntry | null): string {
   const installPills = skill.installs
     .map((inst) => {
       const c = getAgentColor(inst.agent);
-      const linkMark = inst.isLink ? " 🔗" : "";
+      const linkMark = inst.isLink ? icon("link", 12) : "";
       return `
         <button class="install-pill" data-open-folder="${escapeHtml(inst.dirPath)}" title="点击在资源管理器打开：${escapeHtml(inst.dirPath)}">
           <span class="chip-dot" style="background:${c.dot}"></span>
