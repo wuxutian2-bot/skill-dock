@@ -36,7 +36,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev libssl-dev build-essential xvfb xdotool dbus-x11
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev libssl-dev build-essential xvfb xdotool dbus-x11 openbox
       - name: Prepare toolchains
         run: |
           rustup default stable
@@ -53,13 +53,19 @@ jobs:
           restore-keys: desktop-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}-
       - name: Build test package
         run: npm run package:${{ matrix.platform }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: SkillIsland-${{ matrix.platform }}-test
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
       - name: Native unit tests
         run: cargo test --locked --release --lib --manifest-path src-tauri/Cargo.toml
       - name: Launch installed Ubuntu build
         if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y ./release/*/*.deb
-          dbus-run-session -- xvfb-run -a bash scripts/smoke-ubuntu.sh
+          xvfb-run -a dbus-run-session -- bash scripts/smoke-ubuntu.sh
       - name: Launch universal Mac app
         if: runner.os == 'macOS'
         run: |
@@ -70,9 +76,3 @@ jobs:
           sleep 8
           kill -0 "$pid"
           kill "$pid"
-      - uses: actions/upload-artifact@v6
-        with:
-          name: SkillIsland-${{ matrix.platform }}-test
-          path: release/
-          if-no-files-found: error
-          retention-days: 14
