@@ -11,6 +11,10 @@ export interface SkillInstall {
 
 export interface SkillEntry {
   id: string;
+  projectPath: string | null;
+  deep: boolean;
+  thirdParty: boolean;
+  comparison: string | null;
   slug: string;
   name: string;
   description: string;
@@ -35,6 +39,7 @@ export interface AgentStat {
 }
 
 export interface ScanReport {
+  deepLimited: boolean;
   skills: SkillEntry[];
   totalUnique: number;
   totalInstalls: number;
@@ -82,6 +87,7 @@ export interface GithubLookupResult {
 }
 
 export interface AppSettings {
+  deepScan: boolean;
   customDirs: string[];
   hoverExpand: boolean;
   pinned: boolean;

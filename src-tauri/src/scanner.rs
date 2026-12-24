@@ -8,11 +8,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+pub(crate) mod workspaces;
+mod deep;
+pub(crate) use deep::DeepIndex;
+
 #[derive(Debug, Clone)]
 pub struct ScanRoot {
+    pub deep: bool,
     pub agent: String,
     pub agent_key: String,
     pub path: PathBuf,
+    pub project: Option<PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -56,33 +62,37 @@ pub(crate) fn known_roots(home: &Path) -> Vec<ScanRoot> {
         ("WorkBuddy", "workbuddy", &[".workbuddy-ai", "skills"]),
     ];
     known.iter().map(|&(agent, key, parts)| ScanRoot {
+        deep: false,
+        project: None,
         agent: agent.into(),
         agent_key: key.into(),
         path: parts.iter().fold(home.to_owned(), |dir, part| dir.join(part)),
     }).collect()
 }
 
-pub fn discover_scan_roots(custom_dirs: &[String]) -> Vec<ScanRoot> {
+fn discover_scan_roots(custom_dirs: &[String], mut index: Option<&mut DeepIndex>) -> Vec<ScanRoot> {
     let mut roots: Vec<ScanRoot> = Vec::new();
     let mut seen_paths: BTreeSet<String> = BTreeSet::new();
 
-    let mut push_root = |agent: &str, agent_key: &str, path: PathBuf| {
+    let mut push_root = |agent: &str, agent_key: &str, path: PathBuf, project: Option<PathBuf>| {
         if !path.is_dir() {
             return;
         }
         let norm = normalize_path_key(&path);
         if seen_paths.insert(norm) {
             roots.push(ScanRoot {
+                deep: false,
                 agent: agent.to_string(),
                 agent_key: agent_key.to_string(),
                 path,
+                project,
             });
         }
     };
 
     if let Some(home) = dirs::home_dir() {
         for root in known_roots(&home) {
-            push_root(&root.agent, &root.agent_key, root.path);
+            push_root(&root.agent, &root.agent_key, root.path, None);
         }
 
         // Antigravity plugins: ~/.gemini/config/plugins/<plugin>/skills
@@ -93,7 +103,7 @@ pub fn discover_scan_roots(custom_dirs: &[String]) -> Vec<ScanRoot> {
                 if p.is_dir() {
                     let plugin_name = entry.file_name().to_string_lossy().to_string();
                     let label = format!("Antigravity 插件 ({plugin_name})");
-                    push_root(&label, "antigravity-plugin", p);
+                    push_root(&label, "antigravity-plugin", p, None);
                 }
             }
         }
@@ -107,14 +117,14 @@ pub fn discover_scan_roots(custom_dirs: &[String]) -> Vec<ScanRoot> {
                     if sk.is_dir() {
                         let clean = fname.trim_start_matches('.').to_string();
                         let title = capitalize_agent(&clean);
-                        push_root(&title, &clean.to_lowercase(), sk);
+                        push_root(&title, &clean.to_lowercase(), sk, None);
                     }
                 }
             }
         }
     }
 
-    // User custom directories
+    let mut custom = Vec::new();
     for raw in custom_dirs {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
@@ -124,9 +134,28 @@ pub fn discover_scan_roots(custom_dirs: &[String]) -> Vec<ScanRoot> {
             (Some(relative), Some(home)) => home.join(relative),
             _ => PathBuf::from(trimmed),
         };
-        push_root("自定义目录", "custom", p);
+        custom.push(p);
     }
 
+    let mut projects = BTreeSet::new();
+    if let Some(home) = dirs::home_dir() {
+        let workspaces = workspaces::discover(&home, &custom);
+        for (workspace, _) in &workspaces {
+            for root in workspaces::skill_roots(workspace) {
+                projects.insert(normalize_path_key(&workspace));
+                push_root(&root.agent, &root.agent_key, root.path, root.project);
+            }
+        }
+        if let Some(index) = index.as_deref_mut() {
+            index.refresh(&workspaces);
+        }
+    }
+    for path in custom {
+        // A configured project contributes only its Skill layouts, not unrelated subfolders.
+        if !projects.contains(&normalize_path_key(&path)) {
+            push_root("自定义目录", "custom", path, None);
+        }
+    }
     roots
 }
 
@@ -150,8 +179,18 @@ fn normalize_path_key(p: &Path) -> String {
 }
 
 pub fn scan_all_skills(store: &StoreData) -> ScanReport {
-    let roots = discover_scan_roots(&store.settings.custom_dirs);
-    scan_roots(store, &roots)
+    scan_indexed(store, &mut DeepIndex::default(), true)
+}
+
+pub(crate) fn scan_indexed(store: &StoreData, index: &mut DeepIndex, refresh: bool) -> ScanReport {
+    let enabled = store.settings.deep_scan;
+    let mut roots = discover_scan_roots(&store.settings.custom_dirs, (enabled && refresh).then_some(&mut *index));
+    if enabled {
+        index.append_valid(&mut roots);
+    }
+    let mut report = scan_roots(store, &roots);
+    report.deep_limited = enabled && index.limited;
+    report
 }
 
 pub(crate) fn scan_roots(store: &StoreData, roots: &[ScanRoot]) -> ScanReport {
@@ -161,7 +200,10 @@ pub(crate) fn scan_roots(store: &StoreData, roots: &[ScanRoot]) -> ScanReport {
         .collect();
 
     struct RawSkill {
+        deep: bool,
+        third_party: bool,
         canonical_id: String,
+        project_path: Option<String>,
         slug: String,
         name: String,
         description: String,
@@ -172,12 +214,17 @@ pub(crate) fn scan_roots(store: &StoreData, roots: &[ScanRoot]) -> ScanReport {
     }
 
     let mut raw_skills: Vec<RawSkill> = Vec::new();
+    let mut seen_installs = BTreeSet::new();
     let mut agent_roots_map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut agent_count_map: BTreeMap<String, usize> = BTreeMap::new();
 
     for root in roots {
-        let skill_dirs = collect_skill_dirs(&root.path, 0, 2);
+        let skill_dirs = if root.deep { vec![root.path.clone()] }
+            else { collect_skill_dirs(&root.path, 2, root.project.is_none()) };
         for dir in skill_dirs {
+            if !seen_installs.insert(normalize_path_key(&dir)) {
+                continue;
+            }
             let skill_md = dir.join("SKILL.md");
             if !skill_md.is_file() {
                 continue;
@@ -216,7 +263,14 @@ pub(crate) fn scan_roots(store: &StoreData, roots: &[ScanRoot]) -> ScanReport {
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| extract_fallback_summary(&parsed.body));
 
-            let canonical_id = normalize_skill_id(&slug, &display_name);
+            let mut canonical_id = normalize_skill_id(&slug, &display_name);
+            // Keep project variants separate from global copies and from other projects.
+            let third_party = root.project.as_deref().is_some_and(|project| deep::is_vendor(project, &dir));
+            if let Some(project) = &root.project {
+                let scope = if root.deep { &dir } else { project };
+                let prefix = if root.deep { "deep:" } else { "" };
+                canonical_id = format!("project:{prefix}{}|{canonical_id}", normalize_path_key(scope));
+            }
 
             let (is_link, link_target) = inspect_link(&dir);
 
@@ -253,7 +307,10 @@ pub(crate) fn scan_roots(store: &StoreData, roots: &[ScanRoot]) -> ScanReport {
                 .insert(root.path.to_string_lossy().to_string());
 
             raw_skills.push(RawSkill {
+                deep: root.deep,
+                third_party,
                 canonical_id,
+                project_path: root.project.as_ref().map(|p| p.to_string_lossy().into_owned()),
                 slug,
                 name: display_name,
                 description,
@@ -267,6 +324,10 @@ pub(crate) fn scan_roots(store: &StoreData, roots: &[ScanRoot]) -> ScanReport {
 
     let total_installs = raw_skills.len();
     let mut grouped: HashMap<String, SkillEntry> = HashMap::new();
+    let mut versions = deep::Versions::default();
+    for raw in &raw_skills {
+        versions.add(&raw.name, &raw.slug, &raw.markdown, raw.project_path.is_none());
+    }
 
     for raw in raw_skills {
         match grouped.get_mut(&raw.canonical_id) {
@@ -321,7 +382,11 @@ pub(crate) fn scan_roots(store: &StoreData, roots: &[ScanRoot]) -> ScanReport {
                 grouped.insert(
                     raw.canonical_id.clone(),
                     SkillEntry {
+                        deep: raw.deep,
+                        third_party: raw.third_party,
+                        comparison: None,
                         id: raw.canonical_id,
+                        project_path: raw.project_path,
                         slug: raw.slug,
                         name: raw.name,
                         description: raw.description,
@@ -345,10 +410,13 @@ pub(crate) fn scan_roots(store: &StoreData, roots: &[ScanRoot]) -> ScanReport {
 
     let mut skills: Vec<SkillEntry> = grouped.into_values().collect();
     for s in &mut skills {
+        s.comparison = versions.compare(s);
         s.agents.sort();
         s.installs.sort_by(|a, b| a.agent.cmp(&b.agent));
     }
-    skills.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    skills.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase())
+        .then_with(|| a.project_path.cmp(&b.project_path))
+        .then_with(|| a.id.cmp(&b.id)));
 
     let mut agent_stats: Vec<AgentStat> = agent_count_map
         .into_iter()
@@ -366,6 +434,7 @@ pub(crate) fn scan_roots(store: &StoreData, roots: &[ScanRoot]) -> ScanReport {
     let total_unique = skills.len();
 
     ScanReport {
+        deep_limited: false,
         skills,
         total_unique,
         total_installs,
@@ -375,7 +444,7 @@ pub(crate) fn scan_roots(store: &StoreData, roots: &[ScanRoot]) -> ScanReport {
     }
 }
 
-fn collect_skill_dirs(dir: &Path, depth: usize, max_depth: usize) -> Vec<PathBuf> {
+fn collect_skill_dirs(dir: &Path, remaining: usize, follow_categories: bool) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let Ok(entries) = fs::read_dir(dir) else {
         return found;
@@ -386,14 +455,16 @@ fn collect_skill_dirs(dir: &Path, depth: usize, max_depth: usize) -> Vec<PathBuf
             continue;
         }
         let fname = entry.file_name().to_string_lossy().to_string();
-        if fname.starts_with(".skill-island-tmp-") || fname == "node_modules" || fname == ".git" || fname == "target" || fname == "__pycache__" {
+        if (!follow_categories && fname != ".system" && deep::ignored(&fname)) ||
+            fname.starts_with(".skill-island-tmp-") || fname == "node_modules" || fname == ".git" || fname == "target" || fname == "__pycache__" {
             continue;
         }
         if path.join("SKILL.md").is_file() {
             found.push(path);
-        } else if depth < max_depth {
+        } else if remaining > 0 && (follow_categories ||
+            fs::symlink_metadata(&path).is_ok_and(|m| !crate::deletion::is_link(&m))) {
             // Allow descending into .system or category folders (e.g., .codex/skills/.system/<skill>)
-            found.extend(collect_skill_dirs(&path, depth + 1, max_depth));
+            found.extend(collect_skill_dirs(&path, remaining - 1, follow_categories));
         }
     }
     found
@@ -690,7 +761,12 @@ mod tests {
 
     #[test]
     fn scans_local_machine_skills_without_panicking() {
-        let report = scan_all_skills(&StoreData::default());
+        let mut index = DeepIndex::default();
+        let report = scan_indexed(&StoreData::default(), &mut index, true);
+        println!("Limited: {}, visited: {}", report.deep_limited, index.visited());
+        for s in report.skills.iter().filter(|s|s.project_path.is_some()) {
+            println!("Project: {} deep={} vendor={} {:?}", s.name, s.deep, s.third_party, s.comparison);
+        }
         println!(
             "Local scan found {} unique skills across {} installs in {} roots:",
             report.total_unique,

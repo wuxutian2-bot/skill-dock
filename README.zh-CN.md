@@ -2,7 +2,7 @@
 
 [English](./README.md) | **简体中文**
 
-**SkillIsland**（*Skill 灵动岛*）是一个跨平台桌面「灵动岛」工具（支持 Windows、macOS 与 Ubuntu），可以查看本机 AI Agent 安装的 Skills、搜索文档、复制提示词，并在不同 Agent 之间安装或共享本地 Skill。在保留 Windows 1.1.1 界面的基础上，现已提供 macOS（Universal）与 Ubuntu 24.04（x86-64）测试版。
+**SkillIsland**（*Skill 灵动岛*）是一个跨平台桌面「灵动岛」工具（支持 Windows、macOS 与 Ubuntu），可以查看本机 AI Agent 安装的 Skills、搜索文档、复制提示词，并在不同 Agent 之间安装或共享本地 Skill。在保留 Windows 界面的基础上，现已提供 macOS（Universal）与 Ubuntu 24.04（x86-64）测试版。
 
 ## 下载与快速使用
 
@@ -56,6 +56,18 @@ macOS 缓存位于 `~/Library/Application Support/SkillIsland/`，Ubuntu 默认�
    - 也支持在「设置」中填入自定义 OpenAI 兼容 API（如 DeepSeek / GPT）以获得大模型级技术文档翻译。
 4. **跨 Agent 复用**：用「复制提示词」让另一个对话参考本机文档。旁边的下拉箭头可复制 `SKILL.md`，匹配仓库后也能复制仓库链接和安装命令。需要持久安装时，点击「安装到其他 Agent」。安装直接读取本机文件，无需访问 GitHub 或执行安装命令。
 
+## 项目 Skill 与深度扫描（1.3.0）
+
+在「项目」中按项目名、路径或 Skill 名搜索。多个项目同时存在时可从下拉框指定项目。不同项目里的同名 Skill 和全局安装分别显示。
+
+启动时先显示常规目录中的 Skill，再在后台扫描项目。灵动岛从 Codex、Claude、Gemini、VS Code、Cursor、Antigravity 等应用的工作区记录和常用开发目录发现项目。Windows 还会检查本地固定磁盘根目录下的一级项目。找不到项目时，可在「设置 → 额外扫描目录」添加项目根目录。
+
+「设置 → 深度扫描」默认开启。点击刷新时复用本次运行中未变化的目录清单，重新读取文档。关闭后只扫描常规目录和手动配置的位置。深度扫描最多向下查找 10 层，每个项目最多检查 6,000 个目录，总计最多 45,000 个目录。它跳过目录链接、常见依赖、缓存、虚拟环境和临时目录，忽略超过 2 MiB 的额外文档。
+
+「项目」包含第三方源码中的 Skill。「其中第三方」按 `vendor`、`third_party`、`*-source` 等路径特征筛选，归属可能有误。对同名或同标识的 Skill，仅比较 `SKILL.md` 内容，忽略换行格式和首尾空白，不比较脚本与附件。深度扫描额外发现的源目录需在文件管理器中删除。直接位于项目根目录的文档仅供预览，避免安装整个项目。
+
+项目默认打开本地 `SKILL.md`，仅在手动选择时查询 GitHub 或翻译。点击「安装到其他 Agent」后，点目标旁的「安装」即可独立复制到该 Agent 的全局目录。全局副本沿用全局的查询和翻译设置。
+
 ## 安装到其他 Agent
 
 1. 选择带有标准 `SKILL.md` 的 Skill。点击「安装到其他 Agent」，核对来源路径和版本。
@@ -79,7 +91,7 @@ macOS 缓存位于 `~/Library/Application Support/SkillIsland/`，Ubuntu 默认�
 
 ## 本地开发与重新打包
 
-在目标系统安装 Node.js 22、稳定版 Rust 和 [Tauri 编译依赖](https://v2.tauri.app/start/prerequisites/)，执行 `npm ci`。测试包和校验文件位于 `release/1.1.1/`。
+在目标系统安装 Node.js 22、稳定版 Rust 和 [Tauri 编译依赖](https://v2.tauri.app/start/prerequisites/)，执行 `npm ci`。测试包和校验文件位于 `release/<version>/`。
 
 ```bash
 # macOS，需安装 Xcode 命令行工具

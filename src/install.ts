@@ -38,10 +38,13 @@ export function openInstallDialog(
   box.setAttribute("aria-label", "安装到其他 Agent");
   const labels = new Map<string, string>();
   const single = skill.installs.length === 1;
-  const sourceLabel = (i: SkillInstall) => escape(i.agent) + (i.version ? ` · v${escape(i.version)}` : "");
+  const project = skill.projectPath?.split(/[\\/]/).pop();
+  const sourceLabel = (i: SkillInstall) => [
+    project, i.agentKey === "workspace" ? "" : i.agent, i.version && `v${i.version}`,
+  ].filter(Boolean).map(s => escape(s!)).join(" · ");
   box.innerHTML = `
     <div class="modal-title">
-      <span>安装到其他 Agent</span>
+      <span>${project ? "安装到 Agent 全局目录" : "安装到其他 Agent"}</span>
       <button class="quiet-btn" data-paths aria-pressed="false" title="查看完整路径">${icon("folder")}路径</button>
       <button class="quiet-btn" data-close aria-label="关闭" title="关闭">${icon("close", 17)}</button>
     </div>
@@ -84,6 +87,7 @@ export function openInstallDialog(
   function sync() {
     if (busy) return;
     const count = choices().length;
+    targets.classList.toggle("quick-enabled", !!project && !count && copy.checked);
     submit.disabled = !count;
     submit.textContent = count ? `安装 (${count})` : "安装";
     hint.textContent = link.checked ? "两端共享整个源目录，移动或删除来源会使链接失效。" : "";
@@ -103,12 +107,20 @@ export function openInstallDialog(
       labels.clear();
       for (const t of options.targets) labels.set(t.path, t.label);
       targets.innerHTML = options.targets.map(t => `
+        <div class="target-cell">
         <label class="install-target" title="${escape(t.path)}">
           <input type="checkbox" value="${escape(t.key)}" ${t.blocked ? "disabled" : ""}>
           <span>${escape(t.label)}</span>
           ${t.blocked || t.newRoot ? `<em>${escape(t.blocked ?? "新建目录")}</em>` : ""}
           <small class="install-path">${escape(t.path)}</small>
-        </label>`).join("");
+        </label>
+        ${project && !t.blocked ? `<button type="button" class="mini-btn primary" data-quick-install="${escape(t.key)}" aria-label="安装到 ${escape(t.label)}" title="独立复制到 ${escape(t.path)}">安装</button>` : ""}
+        </div>`).join("");
+      targets.querySelectorAll<HTMLButtonElement>("[data-quick-install]").forEach(button => {
+        button.onclick = () => {
+          if (copy.checked && !choices().length) void install([button.dataset.quickInstall!]);
+        };
+      });
       warning.textContent = options.warnings.join(" ");
       link.disabled = options.linkBlocked;
       sync();
@@ -129,8 +141,8 @@ export function openInstallDialog(
       dismissInstallDialog();
     }
   };
-  submit.onclick = async () => {
-    const targetKeys = choices();
+  submit.onclick = () => install(choices());
+  async function install(targetKeys: string[]) {
     if (busy || !targetKeys.length) return;
     busy = true;
     const mode = link.checked ? "link" : "copy";
@@ -171,7 +183,7 @@ export function openInstallDialog(
     } finally {
       busy = false;
     }
-  };
+  }
   box.showModal();
   preview();
 }

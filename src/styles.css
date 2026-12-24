@@ -330,6 +330,52 @@ body {
   height: 4px;
 }
 
+.scope-switch {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  padding-right: 9px;
+  margin-right: 3px;
+  border-right: 1px solid var(--border-strong);
+  gap: 2px;
+}
+.scope-switch button, #workspace-filter {
+  padding: 0 8px;
+  background: transparent;
+  height: 25px;
+  font: 12px var(--font-sans);
+  cursor: pointer;
+  color: var(--text-secondary);
+  border: none;
+  border-radius: 7px;
+}
+.scope-switch button:hover { color: var(--text-primary); }
+.scope-switch button span { font: 11px var(--font-mono); opacity: .8; }
+.scope-switch button[aria-pressed=true] { color: #b7e5ff; background: #38bdf81f; }
+.scope-switch [data-scope=projects][aria-pressed=true] { color: #92f1cf; background: #34d39920; }
+#workspace-filter { max-width: 190px; flex-shrink: 0; background: #222834; color-scheme: dark; }
+.project-tag, .scope-global {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  border-radius: 5px;
+  font: 11px var(--font-sans);
+  color: #94eccd;
+  background: #34d39918;
+  padding: 2px 6px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.project-tag svg { flex-shrink: 0; }
+.project-tag.vendor, .scope-switch [data-scope=vendor][aria-pressed=true] {
+  color: #f0cb90;
+  background: #f2ac4719;
+}
+.doc-comparison { font-size: 11px; color: var(--text-secondary); }
+button.project-tag { cursor: pointer; }
+.scope-global { color: var(--text-secondary); background: transparent; padding-left: 0; }
+
 .filter-chip {
   flex-shrink: 0;
   height: 24px;
@@ -1126,7 +1172,12 @@ body {
   max-height: 220px;
   overflow-y: auto;
 }
+.target-cell { position: relative; min-width: 0; }
+.target-cell [data-quick-install] { display: none; position: absolute; right: 8px; top: 9px; }
+.quick-enabled [data-quick-install] { display: inline-flex; }
+.quick-enabled .target-cell:has(button) .install-target { padding-right: 56px; }
 .install-target {
+  height: 100%;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;

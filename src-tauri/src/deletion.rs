@@ -63,6 +63,9 @@ pub(crate) fn delete_selected(
     let mut failed = Vec::new();
     let mut seen = HashSet::new();
     let mut selected = Vec::new();
+    if previous.deep {
+        return (deleted, vec!["深度扫描发现的源目录请在文件管理器中处理".into()]);
+    }
     let refreshed = current.skills.iter().find(|s| s.id == previous.id);
     for path in requested {
         if !seen.insert(path.clone()) {
@@ -271,6 +274,8 @@ mod tests {
 
         fn scan(&self) -> ScanReport {
             let roots = ["AgentA", "AgentB"].map(|agent| ScanRoot {
+                deep: false,
+                project: None,
                 agent: agent.into(),
                 agent_key: agent.into(),
                 path: self.0.join(agent),

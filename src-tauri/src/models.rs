@@ -29,6 +29,10 @@ pub struct SkillInstall {
 #[serde(rename_all = "camelCase")]
 pub struct SkillEntry {
     pub id: String,
+    pub project_path: Option<String>,
+    pub deep: bool,
+    pub third_party: bool,
+    pub comparison: Option<String>,
     pub slug: String,
     pub name: String,
     pub description: String,
@@ -57,6 +61,7 @@ pub struct AgentStat {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanReport {
+    pub deep_limited: bool,
     pub skills: Vec<SkillEntry>,
     pub total_unique: usize,
     pub total_installs: usize,
@@ -92,7 +97,7 @@ pub struct GithubRepoSummary {
     pub score: i32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GithubLookupResult {
     pub skill_id: String,
@@ -122,6 +127,8 @@ fn default_hotkey() -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
+    #[serde(default = "default_true")]
+    pub deep_scan: bool,
     #[serde(default)]
     pub custom_dirs: Vec<String>,
     #[serde(default)]
@@ -145,6 +152,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            deep_scan: true,
             custom_dirs: Vec::new(),
             hover_expand: false,
             pinned: false,

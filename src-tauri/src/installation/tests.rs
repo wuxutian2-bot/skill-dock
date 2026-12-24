@@ -10,11 +10,15 @@ const BODY: &str = "---\nname: demo\ndescription: A sample guide\n---\nSee docs/
 
 impl Fixture {
     fn new() -> Self {
+        Self::under(std::env::temp_dir())
+    }
+
+    fn under(parent: PathBuf) -> Self {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let home = std::env::temp_dir().join(format!("Skill 安装-{}-{nonce}", std::process::id()));
+        let home = parent.join(format!("Skill 安装-{}-{nonce}", std::process::id()));
         fs::create_dir(&home).unwrap();
         let src = scanner::known_roots(&home)
             .into_iter()
@@ -50,6 +54,93 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.home);
     }
+}
+
+#[test]
+fn project_skills_stay_separate_and_install_into_global_agents() {
+    let f = Fixture::new();
+    let mut roots = scanner::known_roots(&f.home);
+    for (name, layout) in [
+        ("项目 A", "skills/category/demo"),
+        ("项目 B", ".agents/skills/demo"),
+        ("项目 B", ".claude/skills/demo"),
+    ] {
+        let dir = f.home.join(name).join(layout);
+        fs::create_dir_all(dir.join("docs")).unwrap();
+        fs::write(dir.join("SKILL.md"), BODY).unwrap();
+        fs::write(dir.join("docs/guide.md"), name).unwrap();
+        roots.extend(scanner::workspaces::skill_roots(&f.home.join(name)));
+    }
+    let scan = || scanner::scan_roots(&StoreData::default(), &roots);
+    let report = scan();
+    assert_eq!((report.total_unique, report.total_installs), (3, 4));
+    let project = f.home.join("项目 B");
+    let skill = report.skills.iter()
+        .find(|s| s.project_path.as_deref() == project.to_str()).unwrap();
+    assert_eq!(skill.installs.len(), 2);
+    let src = skill.installs.iter().find(|i| i.agent_key == "agents").unwrap();
+    let install = |report: &ScanReport| install_selected(
+        &f.home, report, skill, &src.dir_path, vec!["agents".into(), "claude".into()], Mode::Copy
+    ).unwrap();
+    let (paths, failures) = install(&report);
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(paths.len(), 2);
+    for path in paths {
+        assert_eq!(fs::read_to_string(path.join("docs/guide.md")).unwrap(), "项目 B");
+    }
+    let after = scan();
+    assert_eq!((after.total_unique, after.total_installs), (3, 6));
+    assert_eq!(after.skills.iter().find(|s| s.id == "demo").unwrap().installs.len(), 3);
+    assert_eq!(install(&after).1.len(), 2);
+    assert_eq!(fs::read_to_string(&src.skill_md_path).unwrap(), BODY);
+}
+
+#[test]
+fn deep_copy_installs_only_the_selected_skill_subdirectory() {
+    let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    fs::create_dir_all(&parent).unwrap();
+    let f = Fixture::under(parent);
+    let workspace = f.home.join("extra-project");
+    let dir = workspace.join("tools/sample-skill");
+    fs::create_dir_all(dir.join("references")).unwrap();
+    fs::write(dir.join("SKILL.md"), BODY).unwrap();
+    fs::write(dir.join("references/guide.md"),"included").unwrap();
+    fs::write(workspace.join("notes.txt"),"private").unwrap();
+    let mut store = StoreData::default();
+    store.settings.custom_dirs.push(workspace.to_string_lossy().into_owned());
+    let mut index = scanner::DeepIndex::default();
+    let now = scanner::scan_indexed(&store,&mut index,true);
+    let skill=now.skills.iter().find(|s|Path::new(&s.primary_path)==dir).unwrap();
+    assert!(skill.deep);
+    let (paths,err)=install_selected(&f.home,&now,skill,&skill.primary_path,vec!["claude".into()],Mode::Copy).unwrap();
+    assert!(err.is_empty(),"{err:?}");
+    assert_eq!(paths.len(),1);
+    assert!(paths[0].join("references/guide.md").is_file());
+    assert!(!paths[0].join("notes.txt").exists());
+    assert!(dir.join("SKILL.md").is_file());
+    let refreshed=scanner::scan_indexed(&store,&mut index,false);
+    assert!(refreshed.skills.iter().any(|s|s.id==skill.id));
+}
+
+#[test]
+#[ignore = "requires SKILL_ISLAND_TEST_PROJECT pointing to a local workspace"]
+fn copies_discovered_workspace_to_temporary_home() {
+    let project = PathBuf::from(std::env::var_os("SKILL_ISLAND_TEST_PROJECT").unwrap());
+    let report = scanner::scan_all_skills(&StoreData::default());
+    let mut count = 0;
+    for skill in report.skills.iter().filter(|s| s.project_path.as_deref() == project.to_str()) {
+        let f = Fixture::new();
+        let (paths, failed) = install_selected(&f.home, &report, skill, &skill.primary_path,
+            vec!["agents".into()], Mode::Copy).unwrap();
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!(paths.len(), 1);
+        assert_eq!(fs::read(paths[0].join("SKILL.md")).unwrap(), fs::read(&skill.primary_skill_md).unwrap());
+        let global_id = scanner::normalize_skill_id(&skill.slug, &skill.name);
+        assert!(f.scan().skills.iter().any(|s| s.id == global_id));
+        println!("Verified workspace copy: {}", skill.name);
+        count += 1;
+    }
+    assert!(count > 0);
 }
 
 #[test]

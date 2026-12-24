@@ -2,7 +2,7 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-**SkillIsland** (*Skill 灵动岛*) is a cross-platform desktop **Dynamic Island** utility for discovering and managing AI agent skills across Windows, macOS, and Ubuntu. It scans local skills, looks up their GitHub documentation, and lets you reuse prompts or install skills across agents. Alongside Windows 1.1.1, it provides macOS (Universal) and Ubuntu 24.04 (x86-64) test builds with the same interface.
+**SkillIsland** (*Skill 灵动岛*) is a cross-platform desktop **Dynamic Island** utility for discovering and managing AI agent skills across Windows, macOS, and Ubuntu. It scans local skills, looks up their GitHub documentation, and lets you reuse prompts or install skills across agents. Alongside Windows, it provides macOS (Universal) and Ubuntu 24.04 (x86-64) test builds with the same interface.
 
 > **Note**: The application UI and Windows NSIS setup wizard are currently in Simplified Chinese.
 
@@ -63,6 +63,18 @@ Download the latest Windows 10 / 11 x64 builds from [GitHub Releases](https://gi
    - Use the adjacent dropdown menu to copy raw `SKILL.md` content, and—when matched to a repository—copy the GitHub URL or install command.
    - For persistent cross-agent installation, click **Install to Other Agents**. Installation reads local files directly without contacting GitHub or running external install scripts.
 
+## Project Skills and Deep Scanning (1.3.0)
+
+Select **项目** to search by project name, path, or skill name. A project selector appears when several workspaces contain skills. Each project and the global library keep separate entries for skills with the same name.
+
+At startup, SkillIsland shows standard locations first, then scans projects in the background. It reads local workspace indexes from Codex, Claude, Gemini, and editors such as VS Code, Cursor, and Antigravity. It also checks immediate children of common development folders and, on Windows, local fixed drive roots. For other locations, add the project root under **设置 → 额外扫描目录**.
+
+Deep scanning is on by default under **设置 → 深度扫描**. Refresh reuses unchanged directory listings during the session and rereads manifests. Turn it off to use standard and manually configured locations only. The search covers up to 10 levels, 6,000 directories per project, and 45,000 directories overall. It skips directory links, common dependency folders, caches, temporary folders, virtual environments, and additional manifests larger than 2 MiB.
+
+The project count includes third-party sources. **其中第三方** filters by path hints such as `vendor`, `third_party`, and `*-source`. These labels are estimates. For matching names or identifiers, comparison covers only `SKILL.md` content, ignoring line ending differences and surrounding whitespace. Scripts and attachments may differ. Use a file manager to delete folders found only by deep scanning. A manifest at the project root is preview-only to avoid installing the entire project.
+
+Project entries open the local `SKILL.md`. GitHub lookup and translation require a manual action. Choose **安装到其他 Agent** and click **安装** next to an agent to copy the skill into its user-level directory. The resulting global copy uses the usual global lookup and translation settings.
+
 ## Cross-Agent Local Installation
 
 1. Select a skill that contains a standard `SKILL.md`, click **Install to Other Agents**, and verify the source path and version.
@@ -84,7 +96,7 @@ For example, installing Antigravity's `agy-customizations` into Codex copies the
 
 ## Local Development, Testing & Packaging
 
-Install Node.js 22, stable Rust, and the [Tauri build dependencies](https://v2.tauri.app/start/prerequisites/) for your OS. Run `npm ci` before packaging. Packages and SHA-256 checksums are written to `release/1.1.1/`.
+Install Node.js 22, stable Rust, and the [Tauri build dependencies](https://v2.tauri.app/start/prerequisites/) for your OS. Run `npm ci` before packaging. Packages and SHA-256 checksums are written to `release/<version>/`.
 
 ```bash
 # macOS with Xcode Command Line Tools

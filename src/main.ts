@@ -26,6 +26,8 @@ interface UiState {
   settings: AppSettings;
   searchQuery: string;
   selectedAgent: string; // "ALL" or agent name
+  scope: string;
+  projectGithubId: string | null;
   selectedSkillId: string | null;
   activeTab: "github" | "local";
   githubCache: Record<string, GithubLookupResult>;
@@ -53,6 +55,7 @@ const state: UiState = {
   scanning: false,
   report: null,
   settings: {
+    deepScan: true,
     customDirs: [],
     hoverExpand: false,
     pinned: false,
@@ -65,6 +68,8 @@ const state: UiState = {
   },
   searchQuery: "",
   selectedAgent: "ALL",
+  scope: "all",
+  projectGithubId: null,
   selectedSkillId: null,
   activeTab: "github",
   githubCache: {},
@@ -136,11 +141,15 @@ function needsZh(text: string): boolean {
   return (cjk * 100) / (cjk + ascii) < 12;
 }
 
-function renderSafeMarkdown(md: string): string {
+function renderSafeMarkdown(md: string, localProject: boolean): string {
   const rawHtml = marked.parse(md) as string;
   return DOMPurify.sanitize(rawHtml, {
     USE_PROFILES: { html: true },
     ADD_ATTR: ["target"],
+    ...(localProject ? {
+      FORBID_TAGS: ["img", "video", "audio", "source", "style"],
+      FORBID_ATTR: ["style", "src", "srcset", "poster", "background"],
+    } : {}),
   });
 }
 
@@ -168,10 +177,30 @@ function renderToastOnly() {
   }
 }
 
+function projectTitle(path: string): string {
+  return path.split(/[\\/]/).pop() || path;
+}
+
+function scopeMatches(skill: SkillEntry): boolean {
+  switch (state.scope) {
+    case "all": return true;
+    case "global": return !skill.projectPath;
+    case "projects": return !!skill.projectPath;
+    case "vendor": return !!skill.thirdParty;
+    default: return skill.projectPath === state.scope;
+  }
+}
+
+function activeTabFor(skill: SkillEntry): "github" | "local" {
+  if (!skill.projectPath) return state.activeTab;
+  return state.projectGithubId === skill.id ? "github" : "local";
+}
+
 function getFilteredSkills(): SkillEntry[] {
   if (!state.report) return [];
   const q = state.searchQuery.trim().toLowerCase();
   return state.report.skills.filter((s) => {
+    if (!scopeMatches(s)) return false;
     if (state.selectedAgent !== "ALL" && !matchesAgent(s, state.selectedAgent)) {
       return false;
     }
@@ -185,6 +214,10 @@ function getFilteredSkills(): SkillEntry[] {
       s.cachedGithubRepo ?? "",
       s.explicitGithubRepos.join(" "),
       s.primaryPath,
+      s.projectPath ?? "",
+      s.thirdParty ? "第三方" : s.projectPath ? "项目" : "全局",
+      s.comparison ?? "",
+      ...s.installs.map(i => i.dirPath),
     ]
       .join(" ")
       .toLowerCase();
@@ -203,7 +236,7 @@ function getSelectedSkill(filtered: SkillEntry[]): SkillEntry | null {
 
 function countUntranslatedSkills(): number {
   if (!state.report) return 0;
-  return state.report.skills.filter((s) => s.needsTranslation && !s.descriptionZh).length;
+  return state.report.skills.filter((s) => !s.projectPath && s.needsTranslation && !s.descriptionZh).length;
 }
 
 async function loadSettings() {
@@ -214,8 +247,10 @@ async function loadSettings() {
   }
 }
 
-async function runScan(notify = false) {
-  if (state.deleting || state.scanning || installing()) return;
+let rescanPending = false;
+async function runScan(notify = false, quick = false) {
+  if (state.deleting || installing()) return;
+  if (state.scanning) { rescanPending = true; return; }
   dismissInstallDialog();
   if (state.deleteModalSkillId) closeDeleteModal();
   state.scanning = true;
@@ -225,18 +260,26 @@ async function runScan(notify = false) {
     renderPill();
   }
   try {
-    const rep = await invoke<ScanReport>("scan_skills");
+    const rep = await invoke<ScanReport>("scan_skills", { deep: !quick && state.settings.deepScan !== false });
     state.report = rep;
+    reconcileFilters();
     if (!state.selectedSkillId && rep.skills.length > 0) {
       state.selectedSkillId = rep.skills[0].id;
     }
-    if (notify) {
+    if (rep.deepLimited) {
+      showToast("已达到深度扫描上限，可将遗漏的项目添加到额外扫描目录");
+    } else if (notify) {
       showToast(`扫描完成：共 ${rep.totalUnique} 个去重 Skill（${rep.totalInstalls} 处安装）`);
     }
   } catch (err) {
     showToast(`扫描失败：${String(err)}`);
   } finally {
     state.scanning = false;
+    if (rescanPending) {
+      rescanPending = false;
+      void runScan(true);
+      return;
+    }
     if (!state.expanded) {
       renderPill();
     } else if (!document.querySelector(".island-panel")) {
@@ -318,7 +361,7 @@ async function translateSkillSummary(skill: SkillEntry, force = false): Promise<
 async function autoTranslateInitialBatch() {
   if (autoBatchRunning || state.batchTranslating || !state.report) return;
   const targets = getFilteredSkills()
-    .filter((s) => s.needsTranslation && !s.descriptionZh)
+    .filter((s) => !s.projectPath && s.needsTranslation && !s.descriptionZh)
     .slice(0, 12);
   if (targets.length === 0) return;
 
@@ -341,7 +384,7 @@ async function startBatchTranslateAll() {
     showToast("正在停止批量翻译...");
     return;
   }
-  const pending = state.report.skills.filter((s) => s.needsTranslation && !s.descriptionZh);
+  const pending = state.report.skills.filter((s) => !s.projectPath && s.needsTranslation && !s.descriptionZh);
   if (pending.length === 0) {
     showToast("所有英文 Skill 简介已全部翻译并缓存！");
     return;
@@ -430,7 +473,7 @@ async function ensureGithubDescTranslated(repoFullName: string, desc: string) {
     state.ghDescZhCache[repoFullName] = zh;
     const selected = getSelectedSkill(getFilteredSkills());
     const gh = selected ? state.githubCache[selected.id] : undefined;
-    if (gh?.primary?.fullName === repoFullName && state.activeTab === "github" && !state.showOriginalDoc) {
+    if (selected && gh?.primary?.fullName === repoFullName && activeTabFor(selected) === "github" && !state.showOriginalDoc) {
       const descEl = document.querySelector<HTMLElement>("#detail-scroll .gh-desc");
       if (descEl) {
         descEl.textContent = zh;
@@ -445,7 +488,7 @@ async function ensureGithubDescTranslated(repoFullName: string, desc: string) {
 
 function getCurrentDocInfo(skill: SkillEntry): { key: string; markdown: string } | null {
   const gh = state.githubCache[skill.id];
-  if (state.activeTab === "github") {
+  if (activeTabFor(skill) === "github") {
     if (gh?.status === "found" && gh.primary && gh.readmeMarkdown) {
       return {
         key: `gh:${gh.primary.fullName}:${gh.readmeMarkdown.length}`,
@@ -467,7 +510,7 @@ function getCurrentDocInfo(skill: SkillEntry): { key: string; markdown: string }
 }
 
 function triggerAutoTranslateForCurrentSkill(skill: SkillEntry) {
-  if (!state.settings.autoTranslateZh) return;
+  if (skill.projectPath || !state.settings.autoTranslateZh) return;
   if (skill.needsTranslation && !skill.descriptionZh) {
     translateSkillSummary(skill, false);
   }
@@ -488,7 +531,8 @@ function onSkillSelected(skill: SkillEntry) {
   state.showBindInput = false;
   state.showOriginalSummary = false;
   state.showOriginalDoc = false;
-  ensureGithubLoaded(skill.id, false);
+  if (state.projectGithubId !== skill.id) state.projectGithubId = null;
+  if (!skill.projectPath) ensureGithubLoaded(skill.id, false);
   triggerAutoTranslateForCurrentSkill(skill);
 }
 
@@ -691,7 +735,7 @@ function renderPill() {
       <div class="pill-main" id="pill-trigger">
         <span class="pulse-dot"></span>
         <span class="pill-title">Skill 灵动岛</span>
-        <span class="pill-count">${state.scanning ? "..." : count}</span>
+        <span class="pill-count">${state.scanning && !state.report ? "..." : count}</span>
       </div>
       ${state.settings.hotkey ? `<span class="pill-kbd">${escapeHtml(state.settings.hotkey)}</span>` : ""}
     </div>
@@ -736,6 +780,19 @@ function renderPill() {
   }
 }
 
+function projectBadge(skill: SkillEntry, interactive = false): string {
+  if (!skill.projectPath) return interactive ? '<span class="scope-global">全局</span>' : "";
+  const tag = interactive ? "button" : "span";
+  const path = escapeHtml(skill.projectPath);
+  const label = skill.thirdParty ? "第三方" : "项目";
+  return `<${tag} class="project-tag${skill.thirdParty ? " vendor" : ""}" title="${path}"
+    ${interactive ? `data-open-folder="${path}"` : ""}>${icon("folder",12)}${label} · ${escapeHtml(projectTitle(skill.projectPath))}</${tag}>`;
+}
+
+function compareBadge(skill: SkillEntry): string {
+  return skill.comparison ? `<span class="doc-comparison" title="仅对比同名或同标识的 SKILL.md 正文和元数据，不含脚本和附件">${escapeHtml(skill.comparison)}</span>` : "";
+}
+
 function renderSkillListHtml(filtered: SkillEntry[], selectedId: string | null): string {
   if (state.scanning && !state.report) {
     return `<div class="empty-state">正在扫描…</div>`;
@@ -746,8 +803,10 @@ function renderSkillListHtml(filtered: SkillEntry[], selectedId: string | null):
   return filtered
     .map((skill) => {
       const isSelected = skill.id === selectedId;
-      const shownAgents = skill.agents.slice(0, 3);
-      const rest = skill.agents.length - shownAgents.length;
+      const agents = skill.agents.filter(a => a !== "项目目录");
+      const shownAgents = agents.slice(0, skill.projectPath ? 2 : 3);
+      const rest = agents.length - shownAgents.length;
+      const project = projectBadge(skill) + (skill.projectPath ? compareBadge(skill) : "");
       const agentBadges = shownAgents
         .map((a) => {
           const c = getAgentColor(a);
@@ -767,7 +826,7 @@ function renderSkillListHtml(filtered: SkillEntry[], selectedId: string | null):
             <span class="skill-badges-right">${renderSkillCardBadgesHtml(skill)}</span>
           </div>
           <div class="skill-desc">${escapeHtml(displayDesc)}</div>
-          <div class="agent-tags">${agentBadges}${moreBadge}</div>
+          <div class="agent-tags">${project}${agentBadges}${moreBadge}</div>
         </button>
       `;
     })
@@ -798,7 +857,7 @@ function renderMarkdownWithTranslationBanner(
     </div>`;
   }
 
-  return `${bannerHtml}<div class="md-body">${renderSafeMarkdown(mdToRender)}</div>`;
+  return `${bannerHtml}<div class="md-body">${renderSafeMarkdown(mdToRender, docKey.startsWith("local:project:"))}</div>`;
 }
 
 function renderSummaryHtml(skill: SkillEntry) {
@@ -823,25 +882,27 @@ function renderDetailHtml(skill: SkillEntry | null): string {
 
   const gh = state.githubCache[skill.id];
   const loading = inflightGithubIds.has(skill.id);
+  const activeTab = activeTabFor(skill);
   const docInfo = getCurrentDocInfo(skill);
   const docIsEnglish = docInfo ? needsZh(docInfo.markdown) : false;
   const docTranslated = docInfo ? Boolean(state.docZhCache[docInfo.key]) : false;
 
   const installPills = skill.installs
+    .filter(inst => inst.agentKey !== "workspace")
     .map((inst) => {
       const c = getAgentColor(inst.agent);
       const linkMark = inst.isLink ? icon("link", 12) : "";
       return `
         <button class="install-pill" data-open-folder="${escapeHtml(inst.dirPath)}" title="点击在资源管理器打开：${escapeHtml(inst.dirPath)}">
           <span class="chip-dot" style="background:${c.dot}"></span>
-          <span>${escapeHtml(inst.agentKey === "agents" ? "Agents · Codex 共享" : inst.agent)}${linkMark}</span>
+          <span>${escapeHtml(inst.agentKey === "agents" && !skill.projectPath ? "Agents · Codex 共享" : inst.agent)}${linkMark}</span>
         </button>
       `;
     })
     .join("");
 
   let bodyHtml = "";
-  if (state.activeTab === "github") {
+  if (activeTab === "github") {
     const bindRowHtml = state.showBindInput
       ? `
         <div class="bind-row">
@@ -964,7 +1025,7 @@ function renderDetailHtml(skill: SkillEntry | null): string {
           <div style="display:flex;gap:5px;flex-shrink:0">
             <button class="mini-btn" data-copy-path="${escapeHtml(inst.skillMdPath)}">复制路径</button>
             <button class="mini-btn" data-open-folder="${escapeHtml(inst.dirPath)}">打开</button>
-            <button class="mini-btn danger" data-delete-install="${escapeHtml(inst.dirPath)}" title="删除此 Agent 下的安装">删除</button>
+            ${skill.deep ? "" : `<button class="mini-btn danger" data-delete-install="${escapeHtml(inst.dirPath)}" title="删除此 Agent 下的安装">删除</button>`}
           </div>
         </div>
       `
@@ -994,17 +1055,21 @@ function renderDetailHtml(skill: SkillEntry | null): string {
         ${skill.version ? `<div class="detail-slug">v${escapeHtml(skill.version)}</div>` : ""}
       </div>
       <div class="detail-summary">${renderSummaryHtml(skill)}</div>
-      <div class="install-pills">${installPills}</div>
+      <div class="install-pills">
+        ${projectBadge(skill, true)}
+        ${compareBadge(skill)}
+        ${installPills}
+      </div>
     </div>
 
     <div class="detail-tabs">
       <div class="tab-group">
-        <button class="tab-btn ${state.activeTab === "github" ? "active" : ""}" data-tab="github">GitHub</button>
-        <button class="tab-btn ${state.activeTab === "local" ? "active" : ""}" data-tab="local">SKILL.md (${skill.installs.length})</button>
+        <button class="tab-btn ${activeTab === "github" ? "active" : ""}" data-tab="github">GitHub</button>
+        <button class="tab-btn ${activeTab === "local" ? "active" : ""}" data-tab="local">SKILL.md (${skill.installs.length})</button>
       </div>
       <div class="tab-actions">
         ${topTranslateBtn}
-        ${state.activeTab === "github" ? `
+        ${activeTab === "github" ? `
           <button class="mini-btn" id="btn-toggle-bind" title="指定 GitHub 仓库">绑定仓库</button>
           <button class="quiet-btn" id="btn-refresh-gh" aria-label="刷新 GitHub" title="刷新 GitHub">${icon("refresh",14)}</button>
         ` : ""}
@@ -1031,8 +1096,10 @@ function renderDetailHtml(skill: SkillEntry | null): string {
         </details>
       </div>
       <button class="quiet-btn" id="btn-open-primary-dir" aria-label="打开目录" title="打开目录">${icon("folder",17)}</button>
-      <button class="quiet-btn" id="btn-delete-skill" aria-label="删除 Skill" title="删除 Skill">${icon("trash",17)}</button>
-      <button class="reuse-btn install-action" id="btn-install-agent">${icon("install",16)}安装到其他 Agent</button>
+      ${skill.deep ? "" : `<button class="quiet-btn" id="btn-delete-skill" aria-label="删除 Skill" title="删除 Skill">${icon("trash",17)}</button>`}
+      ${skill.deep && skill.primaryPath === skill.projectPath
+        ? '<span class="doc-comparison">项目根目录 · 仅预览</span>'
+        : `<button class="reuse-btn install-action" id="btn-install-agent" ${state.scanning ? "disabled" : ""}>${icon("install",16)}安装到其他 Agent</button>`}
     </div>
   `;
 }
@@ -1062,6 +1129,10 @@ function renderSettingsModalHtml(): string {
         </div>
 
         <label class="setting-row">
+          <span>深度扫描<span class="setting-sub">后台查找项目子目录中的 SKILL.md</span></span>
+          <input type="checkbox" id="chk-deep-scan" ${state.settings.deepScan !== false ? "checked" : ""} />
+        </label>
+        <label class="setting-row">
           <span>自动翻译英文简介与文档<span class="setting-sub">翻译时会将文本发送给翻译服务</span></span>
           <input type="checkbox" id="chk-auto-zh" ${state.settings.autoTranslateZh ? "checked" : ""} />
         </label>
@@ -1089,7 +1160,7 @@ function renderSettingsModalHtml(): string {
         <details class="setting-fold" ${state.settings.customDirs.length ? "open" : ""}>
           <summary>额外扫描目录</summary>
           <div style="display:flex;gap:6px">
-            <input id="input-custom-dir" class="bind-input" placeholder="例如 ~/my-agent/skills" />
+            <input id="input-custom-dir" class="bind-input" placeholder="项目根目录或 skills 目录" />
             <button class="mini-btn primary" id="btn-add-dir">添加</button>
           </div>
           <div class="custom-dirs-list">${customDirsHtml}</div>
@@ -1151,10 +1222,15 @@ function bindDetailEvents(selected: SkillEntry | null) {
   document.querySelectorAll<HTMLElement>("[data-tab]").forEach((el) => {
     el.addEventListener("click", () => {
       const tab = el.dataset.tab as "github" | "local";
-      if (state.activeTab === tab) return;
-      state.activeTab = tab;
+      if (activeTabFor(selected) === tab) return;
+      if (selected.projectPath) {
+        state.projectGithubId = tab === "github" ? selected.id : null;
+        if (tab === "github") ensureGithubLoaded(selected.id, false);
+      } else {
+        state.activeTab = tab;
+      }
       renderDetailOnly({ resetScroll: true });
-      if (state.settings.autoTranslateZh && !state.showOriginalDoc) {
+      if (!selected.projectPath && state.settings.autoTranslateZh && !state.showOriginalDoc) {
         const doc = getCurrentDocInfo(selected);
         if (doc && needsZh(doc.markdown)) {
           ensureDocTranslated(doc.key, doc.markdown, false);
@@ -1229,7 +1305,6 @@ function bindDetailEvents(selected: SkillEntry | null) {
   });
 
   document.getElementById("btn-toggle-bind")?.addEventListener("click", () => {
-    state.activeTab = "github";
     state.showBindInput = !state.showBindInput;
     renderDetailOnly();
     const inp = document.getElementById("bind-repo-input") as HTMLInputElement | null;
@@ -1253,7 +1328,6 @@ function bindDetailEvents(selected: SkillEntry | null) {
   });
 
   document.getElementById("btn-refresh-gh")?.addEventListener("click", () => {
-    state.activeTab = "github";
     ensureGithubLoaded(selected.id, true);
   });
 
@@ -1319,12 +1393,13 @@ function isBuiltinInstall(inst: SkillEntry["installs"][number]) {
 }
 
 function openDeleteModal(skill: SkillEntry, presetPaths?: string[]) {
+  if (skill.deep) return;
   if (state.deleting || state.scanning || state.deleteModalSkillId || installDialogActive()) return;
   state.deleteModalSkillId = skill.id;
   state.deleteMoveToTrash = true;
   const single = skill.installs.length === 1 ? skill.installs[0] : null;
   state.deleteSelectedPaths = presetPaths ??
-    (single && !isBuiltinInstall(single) ? [single.dirPath] : []);
+    (single && !skill.projectPath && !isBuiltinInstall(single) ? [single.dirPath] : []);
   syncDeleteModal();
 }
 
@@ -1378,7 +1453,7 @@ function renderDeleteModalHtml(): string {
     <div class="modal-backdrop" id="delete-backdrop">
       <div class="modal-card delete-modal-card" role="dialog" aria-modal="true" aria-label="删除 Skill">
         <div class="modal-title">
-          <span>删除 Skill · ${escapeHtml(skill.name)}</span>
+          <span>${skill.projectPath ? "删除项目 Skill" : "删除 Skill"} · ${escapeHtml(skill.name)}</span>
           <button class="quiet-btn" id="btn-close-delete" aria-label="关闭" title="关闭" ${state.deleting ? "disabled" : ""}>${icon("close",17)}</button>
         </div>
 
@@ -1515,13 +1590,7 @@ async function executeDeleteSkill(skill: SkillEntry) {
       delete state.githubCache[skill.id];
     }
 
-    // If the active agent filter no longer has any skills, fall back to ALL
-    if (
-      state.selectedAgent !== "ALL" &&
-      !res.report.skills.some((s) => matchesAgent(s, state.selectedAgent))
-    ) {
-      state.selectedAgent = "ALL";
-    }
+    reconcileFilters();
 
     const nextFiltered = getFilteredSkills();
     const prevSelectedId = state.selectedSkillId;
@@ -1571,22 +1640,49 @@ function matchesAgent(skill: SkillEntry, agent: string): boolean {
   return skill.agents.includes(agent) || (agent === "Codex" && skill.agents.includes("Agents"));
 }
 
-function renderFilterChipsHtml(): string {
-  const totalUnique = state.report?.totalUnique ?? 0;
-  const stats = [...(state.report?.agentStats ?? [])];
-  const codexCount = state.report?.skills.filter(s => matchesAgent(s, "Codex")).length ?? 0;
-  if (codexCount && !stats.some(st => st.agent === "Codex")) {
-    stats.push({agent: "Codex", count: codexCount, rootDirs: []});
+function reconcileFilters() {
+  const skills = state.report?.skills ?? [];
+  if (!skills.some(scopeMatches)) state.scope = "all";
+  if (!skills.some(s => scopeMatches(s) && matchesAgent(s, state.selectedAgent))) {
+    state.selectedAgent = "ALL";
   }
+}
+
+function renderFilterChipsHtml(): string {
+  const skills = state.report?.skills ?? [];
+  const projects = skills.filter(s => s.projectPath);
+  const vendorCount = projects.filter(s => s.thirdParty).length;
+  const paths = [...new Set(projects.map(s => s.projectPath!))].sort();
+  const visible = skills.filter(scopeMatches);
+  const byAgent = new Map<string, number>();
+  for (const skill of visible) {
+    const names = new Set(skill.agents);
+    if (names.has("Agents")) names.add("Codex");
+    for (const agent of names) {
+      if (agent !== "项目目录") byAgent.set(agent, (byAgent.get(agent) ?? 0) + 1);
+    }
+  }
+  const projectMode = state.scope !== "all" && state.scope !== "global" && state.scope !== "vendor";
+  const scopeBtn = (key: string, label: string, count: number, active: boolean) =>
+    `<button data-scope="${key}" aria-pressed="${active}">${label} <span>${count}</span></button>`;
   return [
-    `<button class="filter-chip ${state.selectedAgent === "ALL" ? "active" : ""}" data-agent="ALL">全部 (${totalUnique})</button>`,
-    ...stats.map((st) => {
-      const c = getAgentColor(st.agent);
-      const act = state.selectedAgent === st.agent ? "active" : "";
+    `<div class="scope-switch" role="group" aria-label="Skill 来源">
+       ${scopeBtn("all","全部",skills.length,state.scope === "all")}
+       ${scopeBtn("global","全局",skills.length - projects.length,state.scope === "global")}
+       ${scopeBtn("projects","项目",projects.length,projectMode)}
+       ${vendorCount ? scopeBtn("vendor","其中第三方",vendorCount,state.scope === "vendor") : ""}
+     </div>`,
+    projectMode && paths.length > 1 ? `<select id="workspace-filter" aria-label="筛选项目">
+      <option value="projects">所有项目</option>
+      ${paths.map(p => `<option value="${escapeHtml(p)}" title="${escapeHtml(p)}" ${state.scope === p ? "selected" : ""}>${escapeHtml(paths.some(other => other !== p && projectTitle(p) === projectTitle(other)) ? p : projectTitle(p))}</option>`).join("")}
+    </select>` : "",
+    ...[...byAgent].sort((a,b) => b[1] - a[1]).map(([agent, count]) => {
+      const c = getAgentColor(agent);
+      const act = state.selectedAgent === agent ? "active" : "";
       return `
-        <button class="filter-chip ${act}" data-agent="${escapeHtml(st.agent)}" ${st.agent === "Codex" ? 'title="含 Agents 共享目录，按 Skill 去重。是否加载以 Codex 为准。"' : ""}>
+        <button class="filter-chip ${act}" data-agent="${escapeHtml(agent)}" ${agent === "Codex" ? 'title="含 Agents 共享目录，按 Skill 去重。是否加载以 Codex 为准。"' : ""}>
           <span class="chip-dot" style="background:${c.dot}"></span>
-          <span>${escapeHtml(st.agent)} (${st.agent === "Codex" ? codexCount : st.count})</span>
+          <span>${escapeHtml(agent)} (${count})</span>
         </button>
       `;
     }),
@@ -1594,10 +1690,24 @@ function renderFilterChipsHtml(): string {
 }
 
 function bindFilterBarEvents() {
+  function selectScope(scope: string) {
+    const previous = state.selectedSkillId;
+    state.scope = scope;
+    state.selectedAgent = "ALL";
+    syncFilterBar();
+    document.getElementById("filter-bar")?.scrollTo(0, 0);
+    updateListAndDetailOnly({ resetListScroll: true, resetDetailScroll: true });
+    const next = getSelectedSkill(getFilteredSkills());
+    if (next && next.id !== previous) onSkillSelected(next);
+  }
+  document.querySelectorAll<HTMLElement>(".filter-bar [data-scope]").forEach(el => {
+    el.onclick = () => selectScope(el.dataset.scope!);
+  });
+  const workspace = document.querySelector<HTMLSelectElement>("#workspace-filter");
+  if (workspace) workspace.onchange = () => selectScope(workspace.value);
   document.querySelectorAll<HTMLElement>(".filter-bar [data-agent]").forEach((el) => {
     el.addEventListener("click", () => {
-      const nextAgent = el.dataset.agent ?? "ALL";
-      if (state.selectedAgent === nextAgent) return;
+      const nextAgent = state.selectedAgent === el.dataset.agent ? "ALL" : el.dataset.agent!;
       state.selectedAgent = nextAgent;
       document.querySelectorAll<HTMLElement>(".filter-bar [data-agent]").forEach((chip) => {
         chip.classList.toggle("active", (chip.dataset.agent ?? "ALL") === nextAgent);
@@ -1641,8 +1751,11 @@ function syncHeaderUi() {
     pinBtn.title = state.settings.pinned ? "已钉住（点击取消）" : "钉住面板防止点击外部收起";
   }
   const rescanBtn = document.getElementById("btn-rescan");
+  const installBtn = document.querySelector<HTMLButtonElement>("#btn-install-agent");
+  if (installBtn) installBtn.disabled = state.scanning;
   if (rescanBtn) {
     rescanBtn.classList.toggle("spinning", state.scanning);
+    rescanBtn.title = state.scanning ? "正在扫描…" : state.settings.deepScan !== false ? "重新扫描（含深度扫描）" : "重新扫描";
   }
   const settingsBtn = document.getElementById("btn-settings");
   if (settingsBtn) {
@@ -1687,7 +1800,7 @@ function mountPanel(playEnterAnim = false) {
 
         <div class="search-wrap">
           <span class="search-icon">${icon("search",14)}</span>
-          <input id="search-input" class="search-input" placeholder="搜索 Skill、用途或 Agent" aria-label="搜索 Skill、用途、Agent 或 GitHub" value="${escapeHtml(state.searchQuery)}" />
+          <input id="search-input" class="search-input" placeholder="搜索 Skill、项目或 Agent" aria-label="搜索 Skill、用途、项目、Agent 或 GitHub" value="${escapeHtml(state.searchQuery)}" />
           <button class="search-clear" id="btn-clear-search" ${state.searchQuery ? "" : "hidden"}>×</button>
         </div>
 
@@ -1873,6 +1986,19 @@ function bindSettingsEvents() {
     }
   });
 
+  document.getElementById("chk-deep-scan")?.addEventListener("change", async (e) => {
+    const enabled = (e.target as HTMLInputElement).checked;
+    state.settings.deepScan = enabled;
+    try {
+      await invoke("save_settings", { settings: state.settings });
+      await runScan(true);
+    } catch (error) {
+      state.settings.deepScan = !enabled;
+      syncSettingsModal();
+      showToast(`保存扫描设置失败：${String(error)}`);
+    }
+  });
+
   document.getElementById("chk-auto-zh")?.addEventListener("change", async (e) => {
     state.settings.autoTranslateZh = (e.target as HTMLInputElement).checked;
     await invoke("save_settings", { settings: state.settings });
@@ -1945,7 +2071,6 @@ function bindSettingsEvents() {
 async function init() {
   await loadSettings();
   renderPill();
-  await runScan(false);
 
   await listen<boolean>("island:state", (event) => {
     applyExpandedView(event.payload);
@@ -1954,6 +2079,13 @@ async function init() {
   await listen("island:rescan", () => {
     runScan(true);
   });
+  if (state.settings.deepScan !== false) {
+    void runScan(false, true).then(() => {
+      if (state.settings.deepScan !== false && !state.scanning) void runScan();
+    });
+  } else {
+    void runScan();
+  }
 
   const openCopyMenu = () => document.querySelector<HTMLDetailsElement>(".reuse-bar .copy-menu[open]");
   document.addEventListener("click", (e) => {
@@ -1992,6 +2124,7 @@ async function init() {
     if (state.deleteModalSkillId || state.showSettings) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       const activeTag = document.activeElement?.tagName;
+      if (activeTag === "SELECT") return;
       if (activeTag === "INPUT" && (document.activeElement as HTMLInputElement).id !== "search-input") {
         return;
       }

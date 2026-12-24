@@ -21,17 +21,45 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 struct AppState {
     store: Mutex<StoreData>,
     last_report: Mutex<Option<ScanReport>>,
+    deep: Mutex<scanner::DeepIndex>,
+}
+
+impl AppState {
+    fn scan(&self, deep: bool, refresh: bool) -> Result<ScanReport,String> {
+        // Release the settings lock before accessing project folders.
+        let mut snapshot = {
+            let store = self.store.lock().map_err(|_| "状态锁异常")?;
+            let mut snapshot = StoreData {
+                settings: store.settings.clone(),
+                summary_zh_cache: store.summary_zh_cache.clone(),
+                manual_bindings: store.manual_bindings.clone(),
+                ..Default::default()
+            };
+            // Scanning needs only repository metadata, never full cached READMEs.
+            for (id, lookup) in &store.github_cache {
+                if let Some(repo) = &lookup.primary {
+                    snapshot.github_cache.insert(id.clone(), GithubLookupResult {
+                        primary: Some(repo.clone()),
+                        ..Default::default()
+                    });
+                }
+            }
+            snapshot
+        };
+        snapshot.settings.deep_scan &= deep;
+        let mut index = self.deep.lock().map_err(|_| "扫描锁异常")?;
+        Ok(scanner::scan_indexed(&snapshot, &mut index, refresh))
+    }
 }
 
 #[tauri::command]
-fn scan_skills(state: State<'_, AppState>) -> Result<ScanReport, String> {
-    let store_guard = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
-    let report = scanner::scan_all_skills(&store_guard);
-    drop(store_guard);
-    if let Ok(mut rep) = state.last_report.lock() {
-        *rep = Some(report.clone());
-    }
-    Ok(report)
+async fn scan_skills(app: tauri::AppHandle, deep: Option<bool>) -> Result<ScanReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let report = state.scan(deep.unwrap_or(true),true)?;
+        *state.last_report.lock().map_err(|_| "状态锁异常")? = Some(report.clone());
+        Ok(report)
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -371,7 +399,7 @@ async fn translate_markdown(
 }
 
 #[tauri::command]
-fn delete_skill_installs(
+async fn delete_skill_installs(
     skill_id: String,
     dir_paths: Vec<String>,
     move_to_trash: bool,
@@ -392,17 +420,14 @@ fn delete_skill_installs(
             .ok_or_else(|| "未找到该 Skill，请先刷新列表".to_string())?
     };
 
-    let current = {
-        let guard = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
-        scanner::scan_all_skills(&guard)
-    };
+    let current = state.scan(true,false)?;
     let (deleted_paths, failed) =
         deletion::delete_selected(&skill, &current, dir_paths, move_to_trash);
 
     // Re-scan and clean up cache if the skill has been completely removed
     let report = {
+        let new_report = state.scan(true,false)?;
         let mut store_guard = state.store.lock().map_err(|_| "状态锁异常".to_string())?;
-        let new_report = scanner::scan_all_skills(&store_guard);
         let still_exists = new_report.skills.iter().any(|s| s.id == skill_id);
         if !still_exists && !deleted_paths.is_empty() {
             let mut changed = false;
@@ -459,6 +484,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(AppState {
+            deep: Mutex::new(scanner::DeepIndex::default()),
             store: Mutex::new(initial_store),
             last_report: Mutex::new(None),
         })

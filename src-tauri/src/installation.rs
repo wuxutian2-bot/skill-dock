@@ -46,6 +46,9 @@ pub(crate) struct Outcome {
 }
 
 fn source<'a>(skill: &'a SkillEntry, dir: &str) -> Result<&'a SkillInstall, String> {
+    if skill.deep && skill.project_path.as_deref() == Some(dir) {
+        return Err("此 SKILL.md 位于项目根目录，不能将整个项目安装到 Agent".into());
+    }
     let src = skill
         .installs
         .iter()
@@ -70,6 +73,7 @@ fn targets(
         return Err("不能将隐藏目录作为 Skill 安装".into());
     }
     let origin = &src.snapshot.as_ref().ok_or("来源不可用")?.resolved;
+    let global_id = scanner::normalize_skill_id(&skill.slug, &skill.name);
     let mut out = Vec::new();
     for root in scanner::known_roots(home) {
         let key = root.agent_key.as_str();
@@ -87,7 +91,8 @@ fn targets(
         let existing = report
             .skills
             .iter()
-            .filter(|other| other.id == skill.id || other.name.eq_ignore_ascii_case(&skill.name))
+            .filter(|other| other.project_path.is_none() &&
+                (other.id == global_id || other.name.eq_ignore_ascii_case(&skill.name)))
             .flat_map(|other| &other.installs)
             .find(|i| {
                 Path::new(&i.root_dir) == root.path || (key == "agents" && i.agent_key == "codex")
@@ -454,19 +459,16 @@ pub(crate) async fn install_skill(
 ) -> Result<Outcome, String> {
     let home = dirs::home_dir().ok_or("找不到用户目录")?;
     let skill = previous_skill(&state, &skill_id)?;
-    let current = {
-        let store = state.store.lock().map_err(|_| "状态锁异常")?;
-        scanner::scan_all_skills(&store)
-    };
+    let current = state.scan(true,false)?;
     let (installed, mut failed) =
         install_selected(&home, &current, &skill, &source_dir, target_keys, mode)?;
-    let store = state.store.lock().map_err(|_| "状态锁异常")?;
-    let report = scanner::scan_all_skills(&store);
+    let report = state.scan(true,false)?;
+    let global_id = scanner::normalize_skill_id(&skill.slug, &skill.name);
     let installed = installed
         .into_iter()
         .filter(|path| {
             let found = report.skills.iter().any(|s| {
-                s.id == skill_id && s.installs.iter().any(|i| Path::new(&i.dir_path) == path)
+                s.id == global_id && s.installs.iter().any(|i| Path::new(&i.dir_path) == path)
             });
             if !found {
                 failed.push(format!("已写入但重新扫描未识别：{}", path.display()));
