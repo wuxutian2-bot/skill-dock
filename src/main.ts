@@ -1,4 +1,5 @@
 import "./styles.css";
+import { renderUpdate, startUpdates, updating } from "./update";
 import { icon } from "./icons";
 import { openInstallDialog, installDialogActive, dismissInstallDialog, installing } from "./install";
 import { invoke } from "@tauri-apps/api/core";
@@ -741,10 +742,12 @@ function renderPill() {
         <span class="pill-title">Skill 灵动岛</span>
         <span class="pill-count">${state.scanning && !state.report ? "..." : count}</span>
       </div>
+      <span id="pill-update" hidden></span>
       ${state.settings.hotkey ? `<span class="pill-kbd">${escapeHtml(state.settings.hotkey)}</span>` : ""}
     </div>
   `;
 
+  renderUpdate();
   const dragEl = document.getElementById("pill-drag");
   if (dragEl) {
     dragEl.addEventListener("mousedown", async (e) => {
@@ -1135,6 +1138,15 @@ function renderSettingsModalHtml(): string {
           <button class="quiet-btn" id="btn-close-settings" aria-label="关闭" title="关闭">${icon("close",17)}</button>
         </div>
 
+        <div class="setting-row update-row">
+          <div>
+            <span id="update-current"></span>
+            <button class="release-link" id="btn-release">发布记录</button>
+            <button class="release-link" id="btn-recheck" hidden>重新检查</button>
+            <span class="setting-sub" id="update-info" role="status"></span>
+          </div>
+          <button class="mini-btn primary" id="btn-settings-update">检查更新</button>
+        </div>
         <label class="setting-row">
           <span>深度扫描<span class="setting-sub">后台查找项目子目录中的 SKILL.md</span></span>
           <input type="checkbox" id="chk-deep-scan" ${state.settings.deepScan !== false ? "checked" : ""} />
@@ -1371,6 +1383,7 @@ function bindDetailEvents(selected: SkillEntry | null) {
   });
 
   document.querySelector("#detail-pane > .reuse-bar #btn-install-agent")?.addEventListener("click", () => {
+    if (updating()) return showToast("软件更新中，请稍候");
     if (state.scanning || state.deleting || state.showSettings || state.deleteModalSkillId) return;
     const sources = selected.installs.filter(i => !i.archiveDir);
     if (!sources.length) return;
@@ -1403,6 +1416,7 @@ function isBuiltinInstall(inst: SkillEntry["installs"][number]) {
 }
 
 function openDeleteModal(skill: SkillEntry, presetPaths?: string[]) {
+  if (updating()) return showToast("软件更新中，请稍候");
   if (skill.deep || skill.installs.every(i => i.builtin)) return;
   if (state.deleting || state.scanning || state.deleteModalSkillId || installDialogActive()) return;
   state.deleteModalSkillId = skill.id;
@@ -1783,6 +1797,7 @@ function syncSettingsModal() {
   const panel = document.querySelector(".island-panel");
   if (!panel) return;
   panel.insertAdjacentHTML("beforeend", renderSettingsModalHtml());
+  renderUpdate();
   bindSettingsEvents();
 }
 
@@ -1817,6 +1832,7 @@ function mountPanel(playEnterAnim = false) {
         </div>
 
         <div class="header-actions">
+          <button class="icon-btn" id="btn-update" hidden></button>
           <button class="icon-btn ${state.batchTranslating ? "active" : ""}" id="btn-batch-translate" ${!state.batchTranslating && !untranslatedCount ? "hidden" : ""} title="${
             untranslatedCount > 0 ? `一键翻译剩余 ${untranslatedCount} 个英文 Skill 简介并永久缓存` : "全部英文简介均已缓存中文"
           }">${batchLabel}</button>
@@ -1847,6 +1863,7 @@ function mountPanel(playEnterAnim = false) {
     </div>
   `;
 
+  renderUpdate();
   if (playEnterAnim) {
     const panelEl = rootEl.querySelector<HTMLElement>(".island-panel");
     panelEl?.addEventListener(
@@ -2081,6 +2098,7 @@ function bindSettingsEvents() {
 }
 
 async function init() {
+  startUpdates(showToast, () => state.deleting || !!state.deleteModalSkillId || installDialogActive() || installing());
   await loadSettings();
   renderPill();
 

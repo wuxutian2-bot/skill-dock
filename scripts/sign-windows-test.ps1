@@ -54,6 +54,8 @@ try {
         (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant() + "  $name"
     }
     $hashes | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding Ascii
+    & node scripts/sign-updates.mjs --if-key --windows-test
+    if ($LASTEXITCODE -ne 0) { throw 'Update signing failed.' }
     Write-Output $output
 } finally {
     $env:CARGO_TARGET_DIR = $previousTarget

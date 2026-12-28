@@ -8,6 +8,14 @@
 
 ## Download & Installation
 
+### In-app updates starting with 1.4.0
+
+SkillIsland checks the [latest stable GitHub release](https://github.com/wuxutian2-bot/skill-dock/releases/latest) at startup (falling back to the release redirect if the GitHub API is rate-limited). When the pill shows **有新版**, expand it and click **更新至 v…** to download, verify, install, and restart. You can also open **设置 → 软件更新** to check manually, retry, or open **发布记录**. Checking sends no local skill inventory and downloads no package until you click.
+
+Before installing, SkillIsland verifies the downloaded package's size, SHA-256 digest, and Ed25519 signature in `SkillIsland-updates.json` against the built-in public key; any verification failure stops installation. Updating preserves your settings, cache, and local skills. Versions through 1.3.1 require one manual upgrade. On Windows, the installer keeps the existing install location, while portable builds replace the executable in place with a `.exe.skillisland-previous` backup and automatic rollback on launch failure. macOS requires a writable app directory (with `codesign` verification and rollback on launch failure). Ubuntu requests system authorization (`pkexec`) for APT. If a release lacks the matching platform asset or signature manifest, **查看** opens the release page.
+
+Maintainers can follow the [release signing instructions](docs/updates.md).
+
 ### macOS and Ubuntu test packages
 
 Download the artifact for your platform from a successful [Desktop test packages run](https://github.com/wuxutian2-bot/skill-dock/actions/workflows/desktop-test.yml). Extract the archive to find the package and its SHA-256 checksum. These builds do not publish a release.
@@ -121,7 +129,7 @@ Use the following commands on Windows x64.
 npm install
 npm run build
 
-# Build the Windows x64 NSIS installer and SHA-256 checksum into release/<version>/
+# Build the Windows x64 NSIS installer, portable executable, and SHA-256 checksums into release/<version>/
 npm run package:windows
 
 # Run Rust unit tests
@@ -141,13 +149,14 @@ npx tauri build --no-bundle
 ```text
 .
 ├── .github/workflows/       # GitHub Actions CI for macOS Universal & Ubuntu 24.04 test packages
-├── src/                     # Frontend UI, search/filter, Markdown preview, cross-agent install modal
+├── src/                     # Frontend UI, search/filter, Markdown preview, cross-agent install & update UI
 ├── src-tauri/
-│   ├── src/                 # Rust backend: scanner, GitHub lookup, translation, install/deletion, island window & tray
+│   ├── src/                 # Rust backend: scanner, GitHub lookup, translation, install/deletion, auto-update, island window & tray
 │   ├── installer/           # Windows NSIS prerequisite checks (VC++ x64 & WebView2 Runtime)
+│   ├── update.pub           # Built-in Ed25519 public key for verifying in-app updates
 │   └── tauri*.conf.json     # Tauri app & platform bundle configs (Windows NSIS, macOS DMG, Ubuntu DEB)
-├── scripts/                 # Cross-platform release staging (SHA-256), Windows test-signing & Ubuntu smoke test
-└── docs/                    # Design notes and plans
+├── scripts/                 # Cross-platform release staging (SHA-256), update signing, Windows test-signing & Ubuntu smoke test
+└── docs/                    # Design notes, plans & release update guide
 ```
 
 ## License

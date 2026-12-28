@@ -6,6 +6,14 @@
 
 ## 下载与快速使用
 
+### 软件更新（从 1.4.0 开始）
+
+启动时，灵动岛在后台自动检查 [GitHub 最新正式版](https://github.com/wuxutian2-bot/skill-dock/releases/latest)（GitHub API 限流时自动回退至发布页跳转检查）。看到「有新版」后展开面板，点击「更新至 v…」即可下载、校验、安装并重启；也可以在「设置 → 软件更新」手动检查、重新检查或打开「发布记录」。只检查版本时不会下载软件包，也不会上传本机 Skill 清单。
+
+安装前，灵动岛会按文件大小、SHA-256 摘要及内置公钥对 `SkillIsland-updates.json` 中的 Ed25519 签名进行校验，任何校验失败都会停止安装。升级过程会保留现有设置、缓存与本地 Skill。1.3.1 及更早版本需要先手动升级一次。Windows 安装版沿用原安装目录；便携版在原位置替换并保留 `.exe.skillisland-previous` 备份，新版启动失败时自动回滚。macOS 需要当前用户有权写入应用目录（校验 `codesign` 签名，启动失败时自动回滚），Ubuntu 通过系统授权（`pkexec`）调用 APT 安装 DEB。若发布页缺少对应平台的更新包或签名清单，可点击「查看」前往发布页。
+
+发布者请参阅[更新签名与发布步骤](docs/updates.md)。
+
 ### macOS 和 Ubuntu 测试版
 
 从 [GitHub Actions 构建记录](https://github.com/wuxutian2-bot/skill-dock/actions/workflows/desktop-test.yml) 选取成功的任务，下载对应系统的 Artifact 并解压。测试包不会自动发布到 Releases。
@@ -116,7 +124,7 @@ Windows 构建命令如下。
 npm install
 npm run build
 
-# 在 Windows x64 上生成安装包和 SHA-256 校验文件，输出至 release/<版本号>/
+# 在 Windows x64 上生成安装版、便携版和 SHA-256 校验文件，输出至 release/<版本号>/
 npm run package:windows
 
 # 运行 Rust 单元测试
@@ -133,12 +141,13 @@ npx tauri build --no-bundle
 - **技术栈**：Tauri 2 + Rust + TypeScript + Vite（Markdown 渲染使用 `marked` 与 `DOMPurify`）
 - **核心目录**：
   - `.github/workflows/`：macOS Universal 与 Ubuntu 24.04 测试包 GitHub Actions 工作流
-  - `src/`：前端界面、搜索筛选、Markdown 预览与跨 Agent 安装弹窗逻辑
-  - `src-tauri/src/`：Rust 后端（多 Agent 扫描、GitHub 检索、翻译缓存、跨 Agent 安装、安全删除、灵动岛窗口与系统托盘）
+  - `src/`：前端界面、搜索筛选、Markdown 预览、跨 Agent 安装弹窗与软件更新交互
+  - `src-tauri/src/`：Rust 后端（多 Agent 扫描、GitHub 检索、翻译缓存、跨 Agent 安装、安全删除、自动更新、灵动岛窗口与系统托盘）
   - `src-tauri/installer/`：Windows NSIS 运行库前置检测脚本
+  - `src-tauri/update.pub`：应用内更新校验使用的内置 Ed25519 公钥
   - `src-tauri/tauri*.conf.json`：Tauri 应用与多平台打包配置（Windows NSIS、macOS DMG、Ubuntu DEB）
-  - `scripts/`：跨平台发布归档（SHA-256）、Windows 测试签名与 Ubuntu 冒烟测试脚本
-  - `docs/`：设计笔记与方案文档
+  - `scripts/`：跨平台发布归档（SHA-256）、更新清单签名、Windows 测试签名与 Ubuntu 冒烟测试脚本
+  - `docs/`：设计笔记、方案文档与更新发布指南
 
 ## 开源协议
 

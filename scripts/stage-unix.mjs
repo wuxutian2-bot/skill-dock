@@ -39,3 +39,4 @@ if (process.argv[2] === "macos" && process.platform === "darwin") {
 const digest = createHash("sha256").update(readFileSync(join(output, filename))).digest("hex");
 writeFileSync(join(output, filename + ".sha256"), digest + "  " + filename + "\n");
 console.log(filename, digest);
+run(process.execPath, "scripts/sign-updates.mjs", "--if-key");

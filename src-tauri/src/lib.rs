@@ -6,6 +6,7 @@ pub mod models;
 pub mod scanner;
 pub mod store;
 pub mod translate;
+mod update;
 
 use island::{position_pill, set_expanded_state, should_ignore_blur, toggle_island, IslandRuntime};
 use models::{AppSettings, DeleteSkillResult, GithubLookupResult, ScanReport, SkillEntry, StoreData};
@@ -479,6 +480,7 @@ fn collapse_after_blur(window: &tauri::WebviewWindow) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    update::wait_for_previous_instance();
     let mut initial_store = store::load_store();
     initial_store.settings.hotkey = models::HOTKEY.to_string();
 
@@ -615,6 +617,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            update::check_update,
+            update::install_update,
             scan_skills,
             get_settings,
             save_settings,

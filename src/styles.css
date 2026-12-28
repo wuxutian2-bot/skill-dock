@@ -294,6 +294,22 @@ body {
 }
 
 .icon-btn[hidden] { display: none; }
+#pill-update, #btn-update {
+  color: #79f2c5;
+  background: rgba(52, 211, 153, 0.13);
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  font-weight: 600;
+  white-space: nowrap;
+}
+#pill-update { padding: 2px 7px; border-radius: 12px; font-size: 11px; }
+#btn-update { max-width: 155px; overflow: hidden; }
+#btn-update:hover { background: rgba(52, 211, 153, 0.23); }
+#btn-update:disabled { cursor: progress; }
+.setting-row.update-row { cursor: default; font-size: 12.5px; }
+.update-row .mini-btn { flex-shrink: 0; }
+.release-link { color: #7dd3fc; font-size: 11px; margin-left: 6px; border: 0; padding: 0; background: none; cursor: pointer; }
+.release-link:hover { text-decoration: underline; }
+#update-info { overflow-wrap: anywhere; }
 
 .icon-btn:hover {
   background: rgba(255, 255, 255, 0.1);

@@ -1,12 +1,13 @@
 {
   "name": "skill-island",
   "private": true,
-  "version": "1.3.1",
+  "version": "1.4.0",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "prepare:updates": "node scripts/sign-updates.mjs",
     "package:windows": "tauri build --bundles nsis && node scripts/stage-windows.mjs",
     "package:macos": "tauri build --ci --target universal-apple-darwin --bundles app && node scripts/stage-unix.mjs macos",
     "package:ubuntu": "tauri build --ci --bundles deb && node scripts/stage-unix.mjs ubuntu",
